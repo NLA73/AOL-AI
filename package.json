@@ -1,0 +1,25 @@
+{
+  "name": "aol-ai",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "build": "tsc && cp -r public/* dist/",
+    "watch": "tsc -w"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NLA73/AOL-AI.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/NLA73/AOL-AI/issues"
+  },
+  "homepage": "https://github.com/NLA73/AOL-AI#readme",
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "typescript": "^7.0.2"
+  }
+}

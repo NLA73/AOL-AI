@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8" />
+    <title>AOL-AI Popup</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            width: 240px;
+            padding: 14px;
+            margin: 0;
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+
+        .label {
+            font-size: 11px;
+            color: #94a3b8;
+            margin-bottom: 4px;
+        }
+
+        .pesan-box {
+            padding: 8px;
+            border-radius: 6px;
+            background-color: #1e293b;
+            color: #38bdf8;
+            font-size: 13px;
+            margin-bottom: 10px;
+            word-break: break-word;
+        }
+
+        button {
+            width: 100%;
+            padding: 8px 10px;
+            margin-top: 6px;
+            cursor: pointer;
+            border: none;
+            border-radius: 6px;
+            font-weight: bold;
+        }
+
+        #btn-kirim {
+            background-color: #38bdf8;
+            color: #0f172a;
+        }
+
+        #btn-dashboard {
+            background-color: #334155;
+            color: #f8fafc;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="label">PESAN DARI DASHBOARD</div>
+    <div class="pesan-box" id="tampilan-pesan">Memuat...</div>
+    <button id="btn-kirim">Terapkan ke Halaman</button>
+    <button id="btn-dashboard">Buka Dashboard</button>
+    <script type="module" src="popup.js"></script>
+</body>
+
+</html>
