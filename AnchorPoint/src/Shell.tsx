@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import logo from "./Assets/Logo&name.png";
+import logo from "./assets/Logo&name.png";
 
 export type NavKey = "home" | "todo" | "timer" | "insights" | "settings";
 
