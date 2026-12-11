@@ -554,8 +554,13 @@ export default function Dashboard({
             type="button"
             disabled={hasNoTaskNow}
             onClick={() => {
-              setIsRunning((prev) => !prev);
+              if (activeSessionRunning) {
+                onNavigate?.("timer");
+                return;
+              }
+              setIsRunning(true);
               onStartFocus?.(displayedTask?.id ?? null);
+              onNavigate?.("timer");
             }}
             className={`mt-auto w-full rounded-full border py-2 text-[0.625rem] font-semibold active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-white/8 disabled:bg-white/[0.03] disabled:text-zinc-500 ${SMOOTH_TRANSITION} ${
               activeSessionRunning
@@ -676,7 +681,7 @@ export default function Dashboard({
               </article>
             ))}
           </div>
-        </GlassCard>
+        </GlassCard>  
       </main>
     </AppShell>
   );
