@@ -1,37 +1,51 @@
-import { AppShell, Dot, GLASS, type NavKey } from "./Shell";
+import { useMemo } from "react";
+import {
+  AppShell,
+  Dot,
+  GlassCard,
+  SMOOTH_TRANSITION,
+  type NavKey,
+} from "./Shell";
+import type { TodoTaskItem } from "./TodoList";
+export type { NavKey };
 
-/* ───────────── Types: bentuk data dari backend ───────────── */
-
-export interface FocusTimerData {
-  user: { name: string; initial: string };
-  task: { title: string; durationLabel: string }; // "25 min"
-  dayLabel: string; // "Today"
-  modeLabel: string; // "Focus session" | "Break"
-  remainingSeconds: number;
-  running: boolean; // true → lingkaran berputar
-  onDeviceNote?: { title: string; subtitle: string };
-}
+export type TimerMode = "free" | "task";
+export type SessionPhase = "focus" | "break";
 
 export interface FocusTimerProps {
-  data: FocusTimerData;
+  user: { name: string; initial: string };
+  tasks: TodoTaskItem[];
+  mode: TimerMode;
+  phase: SessionPhase;
+  selectedTaskId: string;
+  customMinutes: number;
+  customBreakMinutes: number;
+  remainingSeconds: number;
+  running: boolean;
+  locked?: boolean;
+  statusNote: string;
   activeNav?: NavKey;
   menuOpen?: boolean;
+  onDeviceNote?: { title: string; subtitle: string };
   onMenuToggle?: (open: boolean) => void;
   onNavigate?: (key: NavKey) => void;
-  onToggle?: () => void; // play / pause
-  onReset?: () => void;
-  onBreak?: () => void;
-  onPickDay?: () => void;
+  onSignOut?: () => void;
+  onModeChange: (mode: TimerMode) => void;
+  onSelectTask: (taskId: string) => void;
+  onCustomMinutesChange: (minutes: number) => void;
+  onCustomBreakMinutesChange: (minutes: number) => void;
+  onToggleRunning: () => void;
+  onTakeBreak: () => void;
+  onReset: () => void;
+  onCompleteSession: () => void;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const fmtHMS = (s: number) =>
-  `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
+const fmtHMS = (s: number) => {
+  const safe = Math.max(0, Math.floor(s));
+  return `${pad(Math.floor(safe / 3600))}:${pad(Math.floor((safe % 3600) / 60))}:${pad(safe % 60)}`;
+};
 
-/* ───────────── Cincin timer ───────────── */
-
-// Lingkaran putih luar (dengan titik) dan busur tosca dalam berputar berlawanan arah.
-// Animasi dijeda saat timer berhenti, jadi berhenti di posisi terakhir (bukan lompat ke awal).
 function TimerRing({
   running,
   time,
@@ -47,7 +61,6 @@ function TimerRing({
 
   return (
     <div className="relative grid size-44 place-items-center">
-      {/* Cincin luar + titik */}
       <div className={`absolute inset-0 animate-orbit ${motion}`}>
         <svg
           viewBox="0 0 200 200"
@@ -66,7 +79,6 @@ function TimerRing({
         </svg>
       </div>
 
-      {/* Cincin dalam + busur */}
       <div className={`absolute inset-[14%] animate-orbit-rev ${motion}`}>
         <svg viewBox="0 0 200 200" className="size-full" aria-hidden>
           <circle
@@ -103,126 +115,308 @@ function TimerRing({
   );
 }
 
-/* ───────────── Halaman ───────────── */
-
 export default function FocusTimer({
-  data,
+  user,
+  tasks,
+  mode,
+  phase,
+  selectedTaskId,
+  customMinutes,
+  customBreakMinutes,
+  remainingSeconds,
+  running,
+  locked = false,
+  statusNote,
   activeNav = "timer",
   menuOpen,
+  onDeviceNote,
   onMenuToggle,
   onNavigate,
-  onToggle,
+  onSignOut,
+  onModeChange,
+  onSelectTask,
+  onCustomMinutesChange,
+  onCustomBreakMinutesChange,
+  onToggleRunning,
+  onTakeBreak,
   onReset,
-  onBreak,
-  onPickDay,
+  onCompleteSession,
 }: FocusTimerProps) {
+  const selectableTasks = useMemo(() => tasks.filter((t) => !t.done), [tasks]);
+
+  const activeTask = useMemo(
+    () =>
+      selectableTasks.find((t) => t.id === selectedTaskId) ??
+      selectableTasks[0] ??
+      null,
+    [selectableTasks, selectedTaskId],
+  );
+
+  const activeMinutes = useMemo(() => {
+    if (phase === "break") {
+      return mode === "task"
+        ? Math.max(1, activeTask?.breakMinutes ?? 5)
+        : Math.max(1, Math.min(120, Number(customBreakMinutes) || 5));
+    }
+    return mode === "task"
+      ? Math.max(1, activeTask?.focusMinutes ?? 25)
+      : Math.max(1, Math.min(240, Number(customMinutes) || 25));
+  }, [phase, mode, activeTask, customMinutes, customBreakMinutes]);
+
+  const isControlsLocked = Boolean(running || locked);
+  const isTakeBreakDisabled = phase === "break";
+
   return (
     <AppShell
       title="Focus Timer"
-      user={data.user}
+      user={user}
       activeNav={activeNav}
       menuOpen={menuOpen}
       onMenuToggle={onMenuToggle}
       onNavigate={onNavigate}
-      onDeviceNote={data.onDeviceNote}
+      onSignOut={onSignOut}
+      onDeviceNote={onDeviceNote}
     >
-      <div className="grid flex-1 place-items-center">
-        <section className={`${GLASS} w-93 max-w-full rounded-3xl p-5`}>
-          {/* Atas: nama tugas + pilihan hari */}
-          <div className="flex items-start justify-between gap-3">
+      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-3">
+        <GlassCard className="flex flex-col gap-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="flex items-center gap-2 text-[0.8125rem] font-semibold">
-                <Dot /> {data.task.title}
+              <h2 className="text-[0.8125rem] font-semibold text-zinc-100">
+                Focus Timer Mode
               </h2>
-              <small className="ml-3.5 text-[0.5625rem] text-muted">
-                {data.task.durationLabel}
-              </small>
+              <p className="text-[0.5625rem] text-muted">
+                {phase === "break"
+                  ? "Break sementara berjalan — tombol Take a Break dikunci sampai break habis atau di-Reset."
+                  : isControlsLocked
+                    ? "Timer sudah dijalankan — pengaturan dikunci sampai di-Reset."
+                    : mode === "free"
+                      ? "Free timer: atur durasi bebas, tidak memengaruhi persenan Task Progress."
+                      : "Do task: selesaikan task dari To-Do List untuk memperbarui persenan Task Progress."}
+              </p>
             </div>
-            <button
-              onClick={onPickDay}
-              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-white/8 bg-white/6 px-2.5 py-1.5 text-[0.5625rem] font-semibold hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className="size-3 text-accent"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden
+
+            <div className="inline-flex rounded-full border border-white/10 bg-black/35 p-0.5">
+              <button
+                type="button"
+                disabled={isControlsLocked}
+                onClick={() => onModeChange("free")}
+                className={`cursor-pointer rounded-full px-3 py-1 text-[0.5938rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
+                  mode === "free"
+                    ? "bg-accent/22 text-accent"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
               >
-                <rect x="4" y="5" width="16" height="15" rx="2" />
-                <path d="M4 10h16M9 3v4M15 3v4" />
-              </svg>
-              {data.dayLabel}
-              <svg
-                viewBox="0 0 24 24"
-                className="size-3 text-muted"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden
+                Free Timer
+              </button>
+              <button
+                type="button"
+                disabled={isControlsLocked}
+                onClick={() => onModeChange("task")}
+                className={`cursor-pointer rounded-full px-3 py-1 text-[0.5938rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
+                  mode === "task"
+                    ? "bg-accent/22 text-accent"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
               >
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </button>
+                Do Task
+              </button>
+            </div>
           </div>
 
-          {/* Tengah: cincin + waktu */}
-          <div className="mt-9 flex justify-center">
+          {mode === "free" ? (
+            <div
+              className={`grid gap-2 rounded-2xl border border-white/8 bg-black/30 p-3.5 ${SMOOTH_TRANSITION} ${
+                isControlsLocked ? "opacity-55" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="free-minutes-input"
+                  className="text-[0.625rem] font-semibold text-zinc-200"
+                >
+                  Set timer duration (minutes)
+                </label>
+                {isControlsLocked && (
+                  <span className="text-[0.5rem] font-medium text-muted">
+                    Locked · Reset to edit
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="free-minutes-input"
+                  type="number"
+                  min={1}
+                  max={240}
+                  disabled={isControlsLocked}
+                  value={customMinutes}
+                  onChange={(e) =>
+                    onCustomMinutesChange(Number(e.target.value))
+                  }
+                  className="w-20 rounded-xl border border-white/12 bg-black/45 px-3 py-1.5 text-[0.6875rem] font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                {[15, 25, 45, 60].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={isControlsLocked}
+                    onClick={() => onCustomMinutesChange(preset)}
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
+                      customMinutes === preset
+                        ? "border-accent/55 bg-accent/18 text-accent"
+                        : "border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10"
+                    }`}
+                  >
+                    {preset}m
+                  </button>
+                ))}
+                <span className="ml-auto flex items-center gap-1.5 text-[0.5625rem] text-muted">
+                  Break:
+                  <input
+                    aria-label="Break duration in minutes"
+                    type="number"
+                    min={1}
+                    max={120}
+                    disabled={isControlsLocked}
+                    value={customBreakMinutes}
+                    onChange={(e) =>
+                      onCustomBreakMinutesChange(Number(e.target.value))
+                    }
+                    className="w-12 rounded-lg border border-white/12 bg-black/45 px-2 py-0.5 text-center font-semibold text-zinc-200 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                  m
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div
+              className={`grid gap-2 rounded-2xl border border-white/8 bg-black/30 p-3.5 ${SMOOTH_TRANSITION} ${
+                isControlsLocked ? "opacity-55" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="select-todo-task"
+                  className="text-[0.625rem] font-semibold text-zinc-200"
+                >
+                  Select task from To-Do List
+                </label>
+                {isControlsLocked && (
+                  <span className="text-[0.5rem] font-medium text-muted">
+                    Locked · Reset to edit
+                  </span>
+                )}
+              </div>
+              {selectableTasks.length === 0 ? (
+                <p className="text-[0.5938rem] text-muted">
+                  Semua task di To-Do List sudah Done. Tambah task baru di menu
+                  To-Do List.
+                </p>
+              ) : (
+                <>
+                  <select
+                    id="select-todo-task"
+                    disabled={isControlsLocked}
+                    value={activeTask?.id ?? ""}
+                    onChange={(e) => onSelectTask(e.target.value)}
+                    className="w-full rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-[0.625rem] font-medium text-zinc-100 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {selectableTasks.map((t) => (
+                      <option key={t.id} value={t.id} className="bg-[#0b1112]">
+                        {t.title} ({t.date} · {t.startTime}–{t.endTime} ·{" "}
+                        {t.focusMinutes}m)
+                      </option>
+                    ))}
+                  </select>
+                  {activeTask && (
+                    <div className="flex items-center justify-between text-[0.5625rem] text-muted">
+                      <span>
+                        Schedule:{" "}
+                        <strong className="text-zinc-200">
+                          {activeTask.date}
+                        </strong>{" "}
+                        ({activeTask.startTime}–{activeTask.endTime})
+                      </span>
+                      <span className="text-accent">
+                        Focus: {activeTask.focusMinutes}m · Break:{" "}
+                        {activeTask.breakMinutes}m ({activeMinutes}m active)
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-white/8 bg-black/35 py-5">
+            <div className="mb-3 flex items-center gap-1.5 text-[0.5938rem] text-muted">
+              <Dot on={running} />
+              <span>
+                {phase === "break"
+                  ? `Break Session (${activeMinutes}m)`
+                  : mode === "free"
+                    ? "Free Focus Session"
+                    : activeTask
+                      ? `Task: ${activeTask.title}`
+                      : "No Task Selected"}
+              </span>
+            </div>
+
             <TimerRing
-              running={data.running}
-              time={fmtHMS(data.remainingSeconds)}
-              label={data.modeLabel}
+              running={running}
+              time={fmtHMS(remainingSeconds)}
+              label={phase === "break" ? "Break" : "Focus session"}
             />
           </div>
 
-          {/* Bawah: kontrol */}
-          <div className="mt-9 flex flex-col items-center gap-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
             <button
-              onClick={onToggle}
-              aria-label={data.running ? "Jeda" : "Mulai"}
-              aria-pressed={data.running}
-              className="grid size-11 cursor-pointer place-items-center rounded-full border border-accent/40 bg-accent/15 text-accent shadow-[0_0_18px_rgba(45,212,191,.35)] hover:bg-accent/25 focus-visible:outline-2 focus-visible:outline-accent"
+              type="button"
+              disabled={mode === "task" && !activeTask && phase === "focus"}
+              onClick={onToggleRunning}
+              className={`cursor-pointer rounded-full border border-accent/55 bg-accent/20 py-2 text-[0.625rem] font-semibold text-accent hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
             >
-              {data.running ? (
-                <svg
-                  viewBox="0 0 24 24"
-                  className="size-4"
-                  fill="currentColor"
-                  aria-hidden
-                >
-                  <rect x="6" y="5" width="4" height="14" rx="1" />
-                  <rect x="14" y="5" width="4" height="14" rx="1" />
-                </svg>
-              ) : (
-                <svg
-                  viewBox="0 0 24 24"
-                  className="size-4"
-                  fill="currentColor"
-                  aria-hidden
-                >
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              )}
+              {running ? "❚❚ Pause" : "▶ Start"}
             </button>
 
-            <div className="flex gap-2">
-              <button
-                onClick={onBreak}
-                className="cursor-pointer rounded-full border border-white/8 bg-white/7 px-4 py-1.5 text-[0.5938rem] font-semibold hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                Take a Break
-              </button>
-              <button
-                onClick={onReset}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full border border-white/8 bg-white/4 px-4 py-1.5 text-[0.5938rem] font-semibold text-zinc-300 hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                ↻ Reset
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={isTakeBreakDisabled}
+              onClick={onTakeBreak}
+              className={`cursor-pointer rounded-full border border-white/10 bg-white/6 py-2 text-[0.625rem] font-semibold text-zinc-200 hover:bg-white/12 disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
+            >
+              Take a Break
+            </button>
+
+            <button
+              type="button"
+              onClick={onReset}
+              className={`cursor-pointer rounded-full border border-white/10 bg-white/6 py-2 text-[0.625rem] font-semibold text-zinc-200 hover:bg-white/12 ${SMOOTH_TRANSITION}`}
+            >
+              ↻ Reset
+            </button>
+
+            <button
+              type="button"
+              disabled={mode === "task" && !activeTask && phase === "focus"}
+              onClick={onCompleteSession}
+              className={`cursor-pointer rounded-full border border-white/12 bg-white/8 py-2 text-[0.625rem] font-semibold text-zinc-100 hover:border-accent/45 hover:bg-accent/15 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
+            >
+              {phase === "break"
+                ? "✓ End Break"
+                : mode === "task"
+                  ? "✓ Complete Task"
+                  : "✓ Finish"}
+            </button>
           </div>
-        </section>
-      </div>
+
+          {statusNote && (
+            <p className="rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-[0.5625rem] text-accent">
+              {statusNote}
+            </p>
+          )}
+        </GlassCard>
+      </main>
     </AppShell>
   );
 }

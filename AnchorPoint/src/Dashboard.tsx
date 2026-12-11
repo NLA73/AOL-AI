@@ -1,13 +1,20 @@
-import { useMemo, useState, type ReactNode } from "react";
-
-/* ───────────── Types: bentuk data dari backend ───────────── */
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  AppShell,
+  Dot,
+  GlassCard,
+  ROUND_BTN,
+  SMOOTH_TRANSITION,
+  type NavKey,
+} from "./Shell";
+import type { TodoTaskItem } from "./TodoList";
+export type { NavKey };
 
 export type TagVariant = "deep" | "reading" | "quick";
-export type NavKey = "home" | "todo" | "timer" | "insights" | "settings";
 
 export interface DashboardData {
   user: { name: string; initial: string };
-  taskProgress: { percent: number; caption: string }; // 0-100
+  taskProgress: { percent: number; caption: string };
   stats: { inProgress: number; completed: number; upNext: number };
   session: {
     tag: string;
@@ -43,22 +50,53 @@ export interface DashboardData {
 
 export interface DashboardProps {
   data: DashboardData;
+  todoTasks?: TodoTaskItem[];
   activeNav?: NavKey;
   menuOpen?: boolean;
+  timerRunning?: boolean;
+  timerLocked?: boolean;
+  timerRemainingSeconds?: number;
+  activeSessionTask?: TodoTaskItem | null;
   onMenuToggle?: (open: boolean) => void;
   onNavigate?: (key: NavKey) => void;
-  onStartFocus?: () => void;
+  onSignOut?: () => void;
+  onStartFocus?: (taskId?: string | null) => void;
   onResetTimer?: () => void;
-  onAddTask?: (title: string) => void;
   onTaskAction?: (taskId: string) => void;
 }
 
-/* ───────────── Helpers ───────────── */
+const fmtTime = (s: number) => {
+  const safe = Math.max(0, Math.floor(s));
+  return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(safe % 60).padStart(2, "0")}`;
+};
 
-const fmtTime = (s: number) =>
-  `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 const fmtNum = (n: number) =>
   n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+
+function parseHhMmToMinutes(hhmm: string): number {
+  const parts = hhmm.split(":");
+  if (parts.length < 2) return -1;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (
+    Number.isNaN(h) ||
+    Number.isNaN(m) ||
+    h < 0 ||
+    h > 23 ||
+    m < 0 ||
+    m > 59
+  ) {
+    return -1;
+  }
+  return h * 60 + m;
+}
+
+function formatMinutesToHhMm(totalMinutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMinutes)));
+  const h = String(Math.floor(clamped / 60)).padStart(2, "0");
+  const m = String(clamped % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
 
 function smoothPath(pts: [number, number][]) {
   if (pts.length < 2) return "";
@@ -73,31 +111,32 @@ function smoothPath(pts: [number, number][]) {
   return d;
 }
 
-/* ───────────── Komponen kecil yang dipakai ulang ───────────── */
+export function buildFocusSeriesFromTasks(
+  todoTasks: TodoTaskItem[],
+  fallbackSeries: { day: string; value: number }[],
+): { day: string; value: number }[] {
+  if (!todoTasks.length) return fallbackSeries;
 
-// Gaya "glass" ditulis SEKALI di sini, dipakai di semua kartu.
-const GLASS =
-  "bg-linear-to-br from-white/6 to-white/[0.015] border border-white/8 backdrop-blur-xl shadow-[0_10px_30px_rgba(0,0,0,.35)]";
+  const dayMap = new Map<string, number>();
+  for (const t of todoTasks) {
+    const label = t.date.slice(5); // MM-DD
+    const prev = dayMap.get(label) ?? 0;
+    dayMap.set(label, prev + (Number(t.focusMinutes) || 0) / 60);
+  }
 
-function GlassCard({
-  className = "",
-  children,
-}: {
-  className?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className={`${GLASS} rounded-2xl p-3.5 ${className}`}>
-      {children}
-    </section>
-  );
+  return Array.from(dayMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, minutesAsHours]) => ({
+      day,
+      value: Number(minutesAsHours.toFixed(2)),
+    }));
 }
 
 const PILL: Record<TagVariant | "plain", string> = {
-  deep: "bg-accent/18 text-accent",
-  reading: "bg-white/8 text-zinc-300",
-  quick: "bg-white/8 text-zinc-300",
-  plain: "bg-accent/18 text-accent",
+  deep: "bg-accent/18 text-accent border border-accent/25",
+  reading: "bg-white/8 text-zinc-300 border border-white/8",
+  quick: "bg-white/8 text-zinc-300 border border-white/8",
+  plain: "bg-accent/18 text-accent border border-accent/25",
 };
 
 function Pill({
@@ -109,7 +148,7 @@ function Pill({
 }) {
   return (
     <span
-      className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[0.5625rem] ${PILL[variant]}`}
+      className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[0.5625rem] ${SMOOTH_TRANSITION} ${PILL[variant]}`}
     >
       {children}
     </span>
@@ -119,31 +158,6 @@ function Pill({
 const Row = ({ children }: { children: ReactNode }) => (
   <div className="flex items-center justify-between gap-2">{children}</div>
 );
-
-const Dot = ({ on = true }: { on?: boolean }) => (
-  <i
-    className={`inline-block size-1.5 rounded-full ${on ? "bg-accent shadow-[0_0_8px_var(--color-accent)]" : "bg-zinc-500"}`}
-  />
-);
-
-const ROUND_BTN =
-  "grid place-items-center rounded-full border border-white/8 bg-white/5 text-zinc-100 hover:bg-accent/15 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent";
-
-const Burger = () => (
-  <svg
-    viewBox="0 0 24 24"
-    className="size-4"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    aria-hidden
-  >
-    <path d="M4 7h16M4 12h16M4 17h16" />
-  </svg>
-);
-
-/* ───────────── Grafik ───────────── */
 
 function FocusChart({
   series,
@@ -156,6 +170,8 @@ function FocusChart({
     H = 100,
     PX = 6,
     PY = 18;
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+
   const { pts, peakIdx, path } = useMemo(() => {
     const max = Math.max(...series.map((s) => s.value), 0.0001);
     const pts: [number, number][] = series.map((s, i) => [
@@ -172,13 +188,22 @@ function FocusChart({
   if (!series.length)
     return <p className="py-6 text-center text-muted">Belum ada data fokus</p>;
 
-  const peak = series[peakIdx];
-  const label = peakLabel ?? `${fmtNum(peak.value)}h peak · ${peak.day}`;
-  const [px, py] = pts[peakIdx];
+  const activeIdx = hoveredIdx ?? peakIdx;
+  const activePoint = series[activeIdx];
+  const isDefaultPeak = hoveredIdx === null;
+  const badgeText =
+    isDefaultPeak && peakLabel
+      ? peakLabel
+      : `${fmtNum(activePoint.value)}h · ${activePoint.day}${activeIdx === peakIdx ? " (peak)" : ""}`;
+
+  const [ax, ay] = pts[activeIdx];
   const area = `${path} L${pts[pts.length - 1][0]},${H} L${pts[0][0]},${H} Z`;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onMouseLeave={() => setHoveredIdx(null)}
+    >
       <div className="relative min-h-40 flex-1">
         <svg
           viewBox={`0 0 ${W} ${H}`}
@@ -203,334 +228,456 @@ function FocusChart({
           />
         </svg>
 
-        {/* Titik data: posisi dari data → pakai style */}
-        {pts.map(([x, y], i) => (
-          <i
-            key={i}
-            className={`absolute -translate-1/2 rounded-full ${i === peakIdx ? "size-2 bg-teal-50" : "size-1.5 bg-accent"}`}
-            style={{ left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%` }}
-          />
-        ))}
+        {pts.map(([x, y], i) => {
+          const isHighlighted = i === activeIdx;
+          const isPeak = i === peakIdx;
+          return (
+            <button
+              key={series[i].day}
+              type="button"
+              onMouseEnter={() => setHoveredIdx(i)}
+              onFocus={() => setHoveredIdx(i)}
+              aria-label={`${series[i].day}: ${fmtNum(series[i].value)} hours`}
+              className="group absolute -translate-1/2 cursor-pointer rounded-full p-2 focus-visible:outline-none"
+              style={{ left: `${(x / W) * 100}%`, top: `${(y / H) * 100}%` }}
+            >
+              <i
+                className={`block rounded-full ${SMOOTH_TRANSITION} ${
+                  isHighlighted
+                    ? "size-2.5 scale-110 bg-teal-50 ring-3 ring-accent/35"
+                    : isPeak
+                      ? "size-2 bg-teal-50/90 group-hover:scale-125"
+                      : "size-1.5 bg-accent group-hover:scale-150 group-hover:bg-teal-100"
+                }`}
+              />
+            </button>
+          );
+        })}
 
         <span
-          className="absolute -translate-x-1/2 whitespace-nowrap rounded-full border border-accent/50 bg-accent/20 px-1.5 py-0.5 text-[0.5312rem] text-teal-100"
+          className={`pointer-events-none absolute -translate-x-1/2 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[0.5312rem] ${SMOOTH_TRANSITION} ${
+            isDefaultPeak
+              ? "border-accent/50 bg-accent/20 text-teal-100"
+              : "border-accent/70 bg-[#0c1a1c]/95 text-accent shadow-[0_6px_18px_rgba(0,0,0,.45)]"
+          }`}
           style={{
-            left: `${Math.min(Math.max((px / W) * 100, 22), 78)}%`,
-            top: `calc(${(py / H) * 100}% - 1.6rem)`,
+            left: `${Math.min(Math.max((ax / W) * 100, 22), 78)}%`,
+            top: `calc(${(ay / H) * 100}% - 1.65rem)`,
           }}
         >
-          {label}
+          {badgeText}
         </span>
       </div>
 
       <div className="mt-2 flex justify-between text-[0.5312rem] text-muted">
         {series.map((s, i) => (
-          <span key={s.day} className={i === peakIdx ? "text-zinc-100" : ""}>
+          <button
+            key={s.day}
+            type="button"
+            onMouseEnter={() => setHoveredIdx(i)}
+            onClick={() => setHoveredIdx(i === hoveredIdx ? null : i)}
+            className={`cursor-pointer rounded px-0.5 ${SMOOTH_TRANSITION} ${
+              i === activeIdx
+                ? "font-semibold text-accent"
+                : "text-muted hover:text-zinc-200"
+            }`}
+          >
             {s.day}
-          </span>
+          </button>
         ))}
       </div>
     </div>
   );
 }
 
-/* ───────────── Halaman ───────────── */
-
-const NAV: { key: NavKey; label: string; icon: string }[] = [
-  { key: "home", label: "Home", icon: "⌂" },
-  { key: "todo", label: "To-Do List", icon: "☰" },
-  { key: "timer", label: "Focus Timer", icon: "◔" },
-  { key: "insights", label: "Insights", icon: "▥" },
-  { key: "settings", label: "Settings", icon: "⚙" },
-];
-
 export default function Dashboard({
   data,
+  todoTasks,
   activeNav = "home",
   menuOpen,
+  timerRunning,
+  timerLocked,
+  timerRemainingSeconds,
+  activeSessionTask,
   onMenuToggle,
   onNavigate,
+  onSignOut,
   onStartFocus,
   onResetTimer,
-  onAddTask,
   onTaskAction,
 }: DashboardProps) {
-  const [innerOpen, setInnerOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const open = menuOpen ?? innerOpen;
-  const toggle = () =>
-    onMenuToggle ? onMenuToggle(!open) : setInnerOpen(!open);
-  const pct = Math.min(100, Math.max(0, data.taskProgress.percent));
+  const [now, setNow] = useState<Date>(() => new Date());
 
-  const submit = () => {
-    const t = draft.trim();
-    if (!t) return;
-    onAddTask?.(t);
-    setDraft("");
-  };
+  useEffect(() => {
+    const clockId = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(clockId);
+  }, []);
+
+  const currentDateIso = useMemo(() => {
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }, [now]);
+
+  const currentTimeHhMm = useMemo(() => {
+    const h = String(now.getHours()).padStart(2, "0");
+    const m = String(now.getMinutes()).padStart(2, "0");
+    return `${h}:${m}`;
+  }, [now]);
+
+  const currentTaskAtNow = useMemo(() => {
+    if (!todoTasks?.length) return null;
+    const nowMin = parseHhMmToMinutes(currentTimeHhMm);
+    if (nowMin < 0) return null;
+
+    return (
+      todoTasks.find((task) => {
+        if (task.done) return false;
+        if (task.date !== currentDateIso) return false;
+        const startMin = parseHhMmToMinutes(task.startTime);
+        if (startMin < 0) return false;
+        const focusMin = Math.max(1, Number(task.focusMinutes) || 25);
+        const endMin = startMin + focusMin;
+        return nowMin >= startMin && nowMin < endMin;
+      }) ?? null
+    );
+  }, [todoTasks, currentDateIso, currentTimeHhMm]);
+
+  const [isRunning, setIsRunning] = useState(false);
+  const activeSessionRunning = Boolean(timerRunning ?? isRunning);
+  const isSessionActiveOrLocked = Boolean(activeSessionRunning || timerLocked);
+
+  const displayedTask = useMemo(() => {
+    if (isSessionActiveOrLocked && activeSessionTask) {
+      return activeSessionTask;
+    }
+    return currentTaskAtNow;
+  }, [isSessionActiveOrLocked, activeSessionTask, currentTaskAtNow]);
+
+  const sessionInitialSeconds = useMemo(() => {
+    if (!todoTasks) return data.session.remainingSeconds;
+    return displayedTask
+      ? Math.max(1, Number(displayedTask.focusMinutes) || 25) * 60
+      : 0;
+  }, [todoTasks, displayedTask, data.session.remainingSeconds]);
+
+  const sessionTagLabel = useMemo(() => {
+    if (!todoTasks) return data.session.tag;
+    return displayedTask ? data.session.tag : "No Task";
+  }, [todoTasks, displayedTask, data.session.tag]);
+
+  const sessionWindowLabel = useMemo(() => {
+    if (!todoTasks) return data.session.window;
+    if (!displayedTask) return `${currentTimeHhMm} · No task`;
+    const startMin = parseHhMmToMinutes(displayedTask.startTime);
+    const focusMin = Math.max(1, Number(displayedTask.focusMinutes) || 25);
+    const endLabel =
+      startMin >= 0
+        ? formatMinutesToHhMm(startMin + focusMin)
+        : displayedTask.endTime;
+    return `${displayedTask.startTime} – ${endLabel}`;
+  }, [todoTasks, displayedTask, currentTimeHhMm, data.session.window]);
+
+  const sessionTitleLabel = useMemo(() => {
+    if (!todoTasks) return data.session.title;
+    return displayedTask ? displayedTask.title : "Ga ada task di jam sekarang";
+  }, [todoTasks, displayedTask, data.session.title]);
+
+  const [secondsLeft, setSecondsLeft] = useState(sessionInitialSeconds);
+
+  useEffect(() => {
+    if (isSessionActiveOrLocked) return;
+    setSecondsLeft(sessionInitialSeconds);
+    setIsRunning(false);
+  }, [sessionInitialSeconds, isSessionActiveOrLocked]);
+
+  useEffect(() => {
+    if (typeof timerRemainingSeconds === "number" && isSessionActiveOrLocked) {
+      setSecondsLeft(timerRemainingSeconds);
+    }
+  }, [timerRemainingSeconds, isSessionActiveOrLocked]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setIsRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isRunning]);
+
+  const displayedSeconds =
+    typeof timerRemainingSeconds === "number" && isSessionActiveOrLocked
+      ? timerRemainingSeconds
+      : secondsLeft;
+
+  const computedStats = useMemo(() => {
+    if (!todoTasks || !todoTasks.length) {
+      const pct = Math.min(100, Math.max(0, data.taskProgress.percent));
+      return {
+        pct,
+        completedCount: data.stats.completed,
+        remainingCount: data.stats.inProgress + data.stats.upNext,
+        totalHours: data.focus.totalHours,
+        series: data.focus.series,
+      };
+    }
+
+    const totalCount = todoTasks.length;
+    const completedCount = todoTasks.filter((t) => Boolean(t.done)).length;
+    const remainingCount = totalCount - completedCount;
+    const pct = Math.round((completedCount / totalCount) * 100);
+
+    const totalMinutes = todoTasks.reduce(
+      (sum, t) => sum + (Number(t.focusMinutes) || 0),
+      0,
+    );
+    const totalHours = Number((totalMinutes / 60).toFixed(1));
+    const series = buildFocusSeriesFromTasks(todoTasks, data.focus.series);
+
+    return { pct, completedCount, remainingCount, totalHours, series };
+  }, [todoTasks, data]);
+
+  const hasNoTaskNow = Boolean(
+    todoTasks && !displayedTask && !isSessionActiveOrLocked,
+  );
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-bg bg-[radial-gradient(900px_400px_at_50%_-10%,rgba(45,212,191,.10),transparent_60%)] p-3.5 font-sans text-xs text-zinc-100">
-      <div className="flex flex-1 items-stretch gap-3">
-        {/* Sidebar: kolom sendiri, konten bergeser ke kanan saat terbuka */}
-        {open && (
-          <aside
-            aria-label="Menu"
-            className={`${GLASS} flex w-40 shrink-0 flex-col gap-4 rounded-2xl bg-linear-to-b from-accent/15 to-bg/85 p-3`}
-          >
-            <div className="flex items-center gap-2 text-[0.5625rem] tracking-wider text-zinc-300">
-              <button
-                onClick={toggle}
-                aria-label="Tutup menu"
-                className={`${ROUND_BTN} size-8`}
-              >
-                <Burger />
-              </button>
-              MENU
-            </div>
-            <nav className="grid gap-1">
-              {NAV.map((n) => (
-                <button
-                  key={n.key}
-                  onClick={() => onNavigate?.(n.key)}
-                  className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left text-[0.625rem] ${
-                    n.key === activeNav
-                      ? "border-accent/40 bg-accent/15 text-zinc-100"
-                      : "border-transparent text-zinc-300 hover:bg-white/5"
-                  }`}
-                >
-                  <em className="w-3 not-italic text-muted">{n.icon}</em>
-                  {n.label}
-                </button>
-              ))}
-            </nav>
-            {data.onDeviceNote && (
-              <div className="mt-auto flex items-center gap-2 rounded-xl bg-black/30 p-2 text-[0.5625rem]">
-                <Dot />
-                <div>
-                  <b className="block">{data.onDeviceNote.title}</b>
-                  <small className="text-[0.5312rem] text-muted">
-                    {data.onDeviceNote.subtitle}
-                  </small>
-                </div>
-              </div>
-            )}
-          </aside>
-        )}
-
-        <div className="flex min-w-0 flex-1 flex-col">
-          {/* Header: hamburger bulat di LUAR pill (hilang saat menu terbuka) */}
-          <div className="flex items-center gap-3">
-            {!open && (
-              <button
-                onClick={toggle}
-                aria-label="Buka menu"
-                aria-expanded={open}
-                className={`${ROUND_BTN} size-10 shrink-0`}
-              >
-                <Burger />
-              </button>
-            )}
-            <header
-              className={`${GLASS} flex flex-1 items-center gap-2.5 rounded-full bg-linear-to-r from-accent/12 via-white/2 to-white/2 px-4 py-2.5`}
-            >
-              <h1 className="flex flex-1 items-center gap-2 text-[0.8125rem] font-semibold">
-                <Dot /> Dashboard
-              </h1>
-              <span className="flex items-center gap-1.5 rounded-full bg-white/6 py-0.5 pl-0.5 pr-2.5 text-[0.625rem]">
-                <b className="grid size-4.5 place-items-center rounded-full bg-yellow-300 text-[0.5625rem] text-zinc-900">
-                  {data.user.initial}
-                </b>
-                {data.user.name}
-              </span>
-            </header>
+    <AppShell
+      title="Dashboard"
+      user={data.user}
+      activeNav={activeNav}
+      menuOpen={menuOpen}
+      onMenuToggle={onMenuToggle}
+      onNavigate={onNavigate}
+      onSignOut={onSignOut}
+      onDeviceNote={data.onDeviceNote}
+    >
+      <main className="grid flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_1fr_1.08fr] lg:grid-rows-[auto_1fr]">
+        {/* Task progress (sinkron dengan task Done) */}
+        <GlassCard
+          className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
+        >
+          <small className="text-[0.5938rem] text-muted">Task progress</small>
+          <div className="mb-2.5 mt-1.5 flex items-end gap-2 text-[1.75rem] font-semibold leading-none">
+            {computedStats.pct}%
+            <span className="text-[0.5938rem] font-normal leading-tight text-muted">
+              {data.taskProgress.caption}
+            </span>
           </div>
-
-          <main className="mt-3 grid flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_1fr_1.08fr] lg:grid-rows-[auto_1fr]">
-            {/* Task progress */}
-            <GlassCard className="flex flex-col">
-              <small className="text-[0.5938rem] text-muted">
-                Task progress
-              </small>
-              <div className="mb-2.5 mt-1.5 flex items-end gap-2 text-[1.75rem] font-semibold leading-none">
-                {pct}%
-                <span className="text-[0.5938rem] font-normal leading-tight text-muted">
-                  {data.taskProgress.caption}
-                </span>
-              </div>
+          <div
+            className="mb-3.5 h-1 overflow-hidden rounded-full bg-white/8"
+            role="progressbar"
+            aria-valuenow={computedStats.pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
+            <i
+              className="block h-full rounded-full bg-accent shadow-[0_0_10px_var(--color-accent)] transition-[width] duration-500 motion-reduce:transition-none"
+              style={{ width: `${computedStats.pct}%` }}
+            />
+          </div>
+          <div className="mt-auto grid grid-cols-3 divide-x divide-white/8 rounded-xl bg-black/30 px-1.5 py-2.5 text-center">
+            {[
+              { n: data.stats.inProgress, l: "In Progress", c: "" },
+              {
+                n: computedStats.completedCount,
+                l: "Completed",
+                c: "text-accent",
+              },
+              { n: computedStats.remainingCount, l: "Remaining", c: "" },
+            ].map((s) => (
               <div
-                className="mb-3.5 h-1 overflow-hidden rounded-full bg-white/8"
-                role="progressbar"
-                aria-valuenow={pct}
-                aria-valuemin={0}
-                aria-valuemax={100}
+                key={s.l}
+                className={`rounded-lg py-0.5 hover:bg-white/[0.03] ${SMOOTH_TRANSITION}`}
               >
-                {/* Lebar dinamis → style */}
-                <i
-                  className="block h-full rounded-full bg-accent shadow-[0_0_10px_var(--color-accent)] transition-[width] duration-500 motion-reduce:transition-none"
-                  style={{ width: `${pct}%` }}
-                />
+                <b className={`block text-[0.9375rem] ${s.c}`}>{s.n}</b>
+                <small className="text-[0.5312rem] text-muted">{s.l}</small>
               </div>
-              <div className="mt-auto grid grid-cols-3 divide-x divide-white/8 rounded-xl bg-black/30 px-1.5 py-2.5 text-center">
-                {[
-                  { n: data.stats.inProgress, l: "In Progress", c: "" },
-                  { n: data.stats.completed, l: "Completed", c: "text-accent" },
-                  { n: data.stats.upNext, l: "Up Next", c: "" },
-                ].map((s) => (
-                  <div key={s.l}>
-                    <b className={`block text-[0.9375rem] ${s.c}`}>{s.n}</b>
-                    <small className="text-[0.5312rem] text-muted">{s.l}</small>
-                  </div>
-                ))}
-              </div>
-            </GlassCard>
+            ))}
+          </div>
+        </GlassCard>
 
-            {/* Session */}
-            <GlassCard className="flex flex-col">
-              <Row>
-                <Pill>{data.session.tag}</Pill>
+        {/* Session */}
+        <GlassCard
+          className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
+        >
+          <Row>
+            <Pill>{sessionTagLabel}</Pill>
+            <small className="text-[0.5938rem] text-muted">
+              {sessionWindowLabel}
+            </small>
+          </Row>
+          <h2 className="my-3 text-[0.8125rem] font-semibold">
+            {sessionTitleLabel}
+          </h2>
+          <div className="mb-2.5 flex items-end justify-between rounded-xl border border-white/6 bg-black/30 px-3 py-2.5">
+            <div>
+              <div className="flex items-center gap-1.5">
+                <Dot on={activeSessionRunning} />
                 <small className="text-[0.5938rem] text-muted">
-                  {data.session.window}
+                  {activeSessionRunning
+                    ? "Focus Timer · Running"
+                    : "Focus Timer"}
                 </small>
-              </Row>
-              <h2 className="my-3 text-[0.8125rem] font-semibold">
-                {data.session.title}
-              </h2>
-              <div className="mb-2.5 flex items-end justify-between rounded-xl bg-black/30 px-3 py-2.5">
-                <div>
-                  <small className="text-[0.5938rem] text-muted">
-                    Focus Timer
-                  </small>
-                  <strong className="mt-0.5 block text-[1.375rem] font-semibold">
-                    {fmtTime(data.session.remainingSeconds)}
-                  </strong>
-                </div>
-                <div className="flex items-center gap-2">
-                  <small className="text-[0.5938rem] text-muted">
-                    {data.session.percentLeft}%
-                  </small>
-                  <button
-                    onClick={onResetTimer}
-                    aria-label="Reset timer"
-                    className={`${ROUND_BTN} size-5 text-[0.6875rem]`}
-                  >
-                    ↻
-                  </button>
-                </div>
               </div>
-              <button
-                onClick={onStartFocus}
-                className="mt-auto w-full cursor-pointer rounded-full border border-white/8 bg-white/7 py-2 text-[0.625rem] font-semibold hover:bg-accent/15 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                ▶ Start Focus Session
-              </button>
-            </GlassCard>
-
-            {/* Kolom kanan: menumpuk 2 baris di layar besar */}
-            <div className="grid gap-3 lg:row-span-2 lg:grid-rows-[1fr_auto]">
-              <GlassCard className="flex flex-col">
-                <Row>
-                  <small className="text-[0.5938rem] text-muted">
-                    Focus activity
-                  </small>
-                  <span className="rounded-lg bg-white/7 px-2 py-0.5 text-[0.5625rem] text-zinc-300">
-                    ▢ {data.focus.rangeLabel}
-                  </span>
-                </Row>
-                <div className="mb-2.5 mt-1.5 flex items-end gap-2 text-[1.75rem] font-semibold leading-none">
-                  {fmtNum(data.focus.totalHours)}
-                  <span className="text-[0.5938rem] font-normal leading-tight text-muted">
-                    hours
-                    <br />
-                    focused
-                  </span>
-                </div>
-                <FocusChart
-                  series={data.focus.series}
-                  peakLabel={data.focus.peakLabel}
-                />
-              </GlassCard>
-
-              <GlassCard>
-                <Row>
-                  <b className="text-[0.6875rem] font-semibold">
-                    System reminders
-                  </b>
-                  <small className="text-[0.5938rem] text-muted">
-                    {data.reminderSource}
-                  </small>
-                </Row>
-                <ul className="mt-2.5 grid list-none gap-2 p-0">
-                  {data.reminders.map((r) => (
-                    <li
-                      key={r.id}
-                      className="flex items-center gap-2 text-[0.625rem]"
-                    >
-                      <Dot on={r.state === "active"} />
-                      <span className="flex-1">{r.label}</span>
-                      <small
-                        className={`text-[0.5938rem] ${r.state === "active" ? "text-accent" : "text-muted"}`}
-                      >
-                        {r.value}
-                      </small>
-                    </li>
-                  ))}
-                </ul>
-              </GlassCard>
+              <strong className="mt-0.5 block text-[1.375rem] font-semibold tabular-nums">
+                {fmtTime(displayedSeconds)}
+              </strong>
             </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={hasNoTaskNow}
+                onClick={() => {
+                  setIsRunning(false);
+                  setSecondsLeft(sessionInitialSeconds);
+                  onResetTimer?.();
+                }}
+                aria-label="Reset timer"
+                title="Reset timer"
+                className={`${ROUND_BTN} size-6 text-[0.6875rem] hover:scale-105 hover:border-accent/45 hover:text-accent active:scale-95 hover:-rotate-150 disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                ↻
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={hasNoTaskNow}
+            onClick={() => {
+              setIsRunning((prev) => !prev);
+              onStartFocus?.(displayedTask?.id ?? null);
+            }}
+            className={`mt-auto w-full rounded-full border py-2 text-[0.625rem] font-semibold active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:border-white/8 disabled:bg-white/[0.03] disabled:text-zinc-500 ${SMOOTH_TRANSITION} ${
+              activeSessionRunning
+                ? "border-accent/60 bg-accent/22 text-accent shadow-[0_0_18px_rgba(45,212,191,.22)] hover:bg-accent/30 hover:-translate-y-0.5"
+                : "border-white/10 bg-white/7 text-zinc-100 hover:-translate-y-0.5 hover:border-accent/45 hover:bg-accent/18 hover:text-accent hover:shadow-[0_6px_18px_rgba(45,212,191,.16)]"
+            }`}
+          >
+            {hasNoTaskNow
+              ? "Ga ada task di jam sekarang"
+              : activeSessionRunning
+                ? "In Progress"
+                : "▶ Start Focus Session"}
+          </button>
+        </GlassCard>
 
-            {/* Smart queue: lebar 2 kolom */}
-            <GlassCard className="flex flex-col lg:col-span-2">
-              <Row>
-                <b className="text-[0.6875rem] font-semibold">
-                  Smart Task Queue
-                </b>
-                <div className="flex gap-1.5">
-                  <input
-                    value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && submit()}
-                    placeholder="Add a quick task…"
-                    aria-label="Add a quick task"
-                    className="w-37 rounded-full border border-white/8 bg-black/30 px-3 py-1.5 text-[0.625rem] placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
-                  />
-                  <button
-                    onClick={submit}
-                    className="cursor-pointer rounded-full border border-white/8 bg-white/7 px-3 py-1.5 text-[0.625rem] font-semibold hover:bg-accent/15"
+        {/* Kolom kanan: Focus Activity (sesuai task) + System Reminders */}
+        <div className="grid gap-3 lg:row-span-2 lg:grid-rows-[1fr_auto]">
+          <GlassCard
+            className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
+          >
+            <Row>
+              <small className="text-[0.5938rem] text-muted">
+                Focus activity
+              </small>
+              <span className="rounded-lg border border-white/6 bg-white/7 px-2 py-0.5 text-[0.5625rem] text-zinc-300">
+                ▢ {data.focus.rangeLabel}
+              </span>
+            </Row>
+            <div className="mb-2.5 mt-1.5 flex items-end gap-2 text-[1.75rem] font-semibold leading-none">
+              {fmtNum(computedStats.totalHours)}
+              <span className="text-[0.5938rem] font-normal leading-tight text-muted">
+                hours
+                <br />
+                focused
+              </span>
+            </div>
+            <FocusChart
+              series={computedStats.series}
+              peakLabel={data.focus.peakLabel}
+            />
+          </GlassCard>
+
+          <GlassCard className={`hover:border-white/14 ${SMOOTH_TRANSITION}`}>
+            <Row>
+              <b className="text-[0.6875rem] font-semibold">System reminders</b>
+              <small className="text-[0.5938rem] text-muted">
+                {data.reminderSource}
+              </small>
+            </Row>
+            <ul className="mt-2.5 grid list-none gap-2 p-0">
+              {data.reminders.map((r) => (
+                <li
+                  key={r.id}
+                  className={`flex items-center gap-2 rounded-lg px-1.5 py-0.5 text-[0.625rem] hover:bg-white/[0.03] ${SMOOTH_TRANSITION}`}
+                >
+                  <Dot on={r.state === "active"} />
+                  <span className="flex-1">{r.label}</span>
+                  <small
+                    className={`text-[0.5938rem] ${
+                      r.state === "active" ? "text-accent" : "text-muted"
+                    }`}
                   >
-                    + Add
-                  </button>
-                </div>
-              </Row>
-              <div className="mt-3 grid flex-1 grid-cols-1 gap-2.5 md:grid-cols-3">
-                {data.tasks.map((t) => (
-                  <article
-                    key={t.id}
-                    className={`grid grid-rows-[auto_1fr_auto] gap-3 rounded-xl border bg-black/25 p-2.5 ${t.active ? "border-accent/45" : "border-white/8"}`}
-                  >
-                    <Row>
-                      <small className="text-[0.5938rem] text-muted">
-                        {t.time}
-                      </small>
-                      <i className="size-3 rounded-full border border-white/25" />
-                    </Row>
-                    <b className="text-[0.6875rem] font-semibold">{t.title}</b>
-                    <Row>
-                      <Pill variant={t.variant}>{t.tag}</Pill>
-                      <button
-                        onClick={() => onTaskAction?.(t.id)}
-                        className={`cursor-pointer text-[0.5938rem] ${t.active ? "text-accent" : "text-muted"}`}
-                      >
-                        {t.action}
-                      </button>
-                    </Row>
-                  </article>
-                ))}
-              </div>
-            </GlassCard>
-          </main>
+                    {r.value}
+                  </small>
+                </li>
+              ))}
+            </ul>
+          </GlassCard>
         </div>
-      </div>
-    </div>
+
+        {/* Smart queue tanpa Add a quick task */}
+        <GlassCard
+          className={`flex flex-col hover:border-white/14 lg:col-span-2 ${SMOOTH_TRANSITION}`}
+        >
+          <Row>
+            <b className="text-[0.6875rem] font-semibold">Smart Task Queue</b>
+          </Row>
+
+          <div className="mt-3 grid flex-1 grid-cols-1 gap-2.5 md:grid-cols-3">
+            {data.tasks.map((t) => (
+              <article
+                key={t.id}
+                className={`group grid grid-rows-[auto_1fr_auto] gap-3 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${
+                  t.active
+                    ? "border-accent/50 shadow-[0_8px_22px_rgba(45,212,191,.1)]"
+                    : "border-white/8 hover:border-accent/35"
+                }`}
+              >
+                <Row>
+                  <small className="text-[0.5938rem] text-muted">
+                    {t.time}
+                  </small>
+                  <i
+                    className={`size-3 rounded-full border ${SMOOTH_TRANSITION} ${
+                      t.active
+                        ? "border-accent bg-accent/30 shadow-[0_0_8px_var(--color-accent)]"
+                        : "border-white/25 group-hover:border-accent/60"
+                    }`}
+                  />
+                </Row>
+                <b className="text-[0.6875rem] font-semibold text-zinc-100">
+                  {t.title}
+                </b>
+                <Row>
+                  <Pill variant={t.variant}>{t.tag}</Pill>
+                  <button
+                    type="button"
+                    onClick={() => onTaskAction?.(t.id)}
+                    className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[0.5938rem] font-medium hover:scale-105 active:scale-95 ${SMOOTH_TRANSITION} ${
+                      t.active
+                        ? "bg-accent/18 text-accent hover:bg-accent/28"
+                        : "bg-white/[0.04] text-zinc-300 hover:bg-accent/15 hover:text-accent"
+                    }`}
+                  >
+                    {t.action}
+                  </button>
+                </Row>
+              </article>
+            ))}
+          </div>
+        </GlassCard>
+      </main>
+    </AppShell>
   );
 }

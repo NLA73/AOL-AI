@@ -8,6 +8,12 @@
   --color-accent: #2dd4bf;
   --color-muted: #7d8886;
   --font-sans: "Sora", system-ui, sans-serif;
+
+  /* Animasi cincin Focus Timer → class animate-orbit / animate-orbit-rev */
+  --animate-orbit: orbit 14s linear infinite;
+  --animate-orbit-rev: orbit-rev 22s linear infinite;
+  @keyframes orbit { to { transform: rotate(360deg); } }
+  @keyframes orbit-rev { to { transform: rotate(-360deg); } }
 }
 
 body {
