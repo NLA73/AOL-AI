@@ -1,0 +1,22 @@
+/* Font ikut di-bundle (ekstensi tidak boleh tarik dari Google Fonts) */
+@import "@fontsource/sora/400.css";
+@import "@fontsource/sora/600.css";
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0a0c0c;
+  --color-accent: #2dd4bf;
+  --color-muted: #7d8886;
+  --font-sans: "Sora", system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+}
+
+/* Ukuran dasar ikut lebar DAN tinggi layar (diambil yang lebih kecil),
+   jadi dashboard pas memenuhi layar tanpa kartu yang ditarik-tarik */
+html {
+  font-size: clamp(14px, min(2.8vh, 1.7vw), 32px);
+}
