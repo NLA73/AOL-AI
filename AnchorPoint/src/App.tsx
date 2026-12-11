@@ -1,37 +1,87 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Dashboard, { type DashboardData } from "./Dashboard";
-import TodoList, { INITIAL_TODO_TASKS, type TodoTaskItem } from "./TodoList";
 import FocusTimer, { type SessionPhase, type TimerMode } from "./FocusTimer";
-import Insights, { INITIAL_INSIGHTS } from "./Insights";
-import Settings, { DEFAULT_SETTINGS, type SettingsData } from "./Settings";
-import type { NavKey } from "./Shell";
+import PopUp, { type PopupSettingsLike } from "./Pop-Up";
+import Settings, {
+  DEFAULT_SETTINGS as DEFAULT_SETTINGS_DATA,
+  type SettingsData,
+} from "./Settings";
+import { type NavKey } from "./Shell";
+import TodoList, {
+  INITIAL_TODO_TASKS,
+  computeEndTime,
+  getLocalTodayIso,
+  type TodoTaskItem,
+} from "./TodoList";
 
-const STORAGE_NAV_KEY = "anchorpoint.activeNav.v1";
-const STORAGE_TASKS_KEY = "anchorpoint.todoTasks.v1";
-const STORAGE_SETTINGS_KEY = "anchorpoint.settings.v1";
+export interface AppSettingsState extends PopupSettingsLike {
+  attentionCheck: boolean;
+  fiveSecondPause: boolean;
+  brownNoise: boolean;
+  nudgesAvoided: number;
+}
 
-const INITIAL_DASHBOARD: DashboardData = {
-  user: { name: "Maya", initial: "M" },
-  taskProgress: { percent: 0, caption: "of scheduled tasks done" },
-  stats: { inProgress: 1, completed: 0, upNext: 3 },
+interface TimerSnapshot {
+  timerMode: TimerMode;
+  timerPhase: SessionPhase;
+  selectedTaskId: string;
+  customMinutes: number;
+  customBreakMinutes: number;
+  remainingSeconds: number;
+  timerLocked: boolean;
+  timerRunning: boolean;
+  targetEndTime: number | null;
+  updatedAt: number;
+  senderId?: string;
+}
+
+const STORAGE_KEYS = {
+  tasks: "anchorpoint.todo.tasks.v1",
+  settings: "anchorpoint.settings.v1",
+  settingsData: "anchorpoint.settingsData.v1",
+  timer: "anchorpoint.timer.v1",
+} as const;
+
+const CHANNEL_NAME = "anchorpoint-sync-v1";
+
+const DEFAULT_USER = {
+  name: "Maya",
+  initial: "M",
+};
+
+const DEFAULT_SETTINGS: AppSettingsState = {
+  attentionCheck: true,
+  fiveSecondPause: true,
+  brownNoise: false,
+  nudgesAvoided: 4,
+};
+
+const BASE_DASHBOARD_DATA: DashboardData = {
+  user: DEFAULT_USER,
+  taskProgress: {
+    percent: 20,
+    caption: "of scheduled tasks done",
+  },
+  stats: {
+    inProgress: 1,
+    completed: 1,
+    upNext: 4,
+  },
   session: {
     tag: "Deep Focus",
-    window: "09:00 – 10:30",
-    title: "Write thesis methodology section",
-    remainingSeconds: 1500,
+    window: "10:00 – 10:30",
+    title: "Annotate Cognitive Load Paper",
+    remainingSeconds: 1800,
     percentLeft: 100,
   },
   focus: {
-    totalHours: 14.5,
+    totalHours: 2.3,
     rangeLabel: "This Week",
+    peakLabel: "1.2h · 12-11 (peak)",
     series: [
-      { day: "Mon", value: 1.8 },
-      { day: "Tue", value: 2.4 },
-      { day: "Wed", value: 3.2 },
-      { day: "Thu", value: 2.1 },
-      { day: "Fri", value: 2.9 },
-      { day: "Sat", value: 1.4 },
-      { day: "Sun", value: 1.1 },
+      { day: "12-11", value: 1.2 },
+      { day: "12-12", value: 0.7 },
+      { day: "12-13", value: 0.4 },
     ],
   },
   tasks: [
@@ -51,6 +101,7 @@ const INITIAL_DASHBOARD: DashboardData = {
       tag: "Reading",
       variant: "reading",
       action: "Start",
+      active: false,
     },
     {
       id: "q-3",
@@ -59,6 +110,7 @@ const INITIAL_DASHBOARD: DashboardData = {
       tag: "Quick",
       variant: "quick",
       action: "Start",
+      active: false,
     },
   ],
   reminders: [
@@ -68,151 +120,480 @@ const INITIAL_DASHBOARD: DashboardData = {
       value: "Active",
       state: "active",
     },
-    { id: "r-2", label: "Distracting tab pause", value: "5s", state: "active" },
-    { id: "r-3", label: "Rest interval", value: "5 min", state: "idle" },
+    {
+      id: "r-2",
+      label: "Distracting tab pause",
+      value: "5s",
+      state: "idle",
+    },
+    {
+      id: "r-3",
+      label: "Rest interval",
+      value: "5 min",
+      state: "idle",
+    },
   ],
   reminderSource: "Local policy",
-  onDeviceNote: {
-    title: "On-device gaze active",
-    subtitle: "Processed locally",
-  },
 };
 
-function loadSavedNav(): NavKey {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_NAV_KEY);
-    if (
-      raw === "home" ||
-      raw === "todo" ||
-      raw === "timer" ||
-      raw === "insights" ||
-      raw === "settings"
-    ) {
-      return raw;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return "home";
+function isValidNavKey(value: unknown): value is NavKey {
+  return (
+    value === "home" ||
+    value === "todo" ||
+    value === "timer" ||
+    value === "insights" ||
+    value === "settings"
+  );
 }
 
-function loadSavedTasks(): TodoTaskItem[] {
+function parseHhMmToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (
+    Number.isNaN(h) ||
+    Number.isNaN(m) ||
+    h < 0 ||
+    h > 23 ||
+    m < 0 ||
+    m > 59
+  ) {
+    return -1;
+  }
+  return h * 60 + m;
+}
+
+function computeRemainingFromSnapshot(
+  snap: Partial<TimerSnapshot>,
+  fallbackSeconds: number,
+): { rem: number; running: boolean; targetEndTime: number | null } {
+  const running = Boolean(snap.timerRunning);
+  const endAt =
+    typeof snap.targetEndTime === "number" &&
+    Number.isFinite(snap.targetEndTime)
+      ? snap.targetEndTime
+      : null;
+
+  let rem =
+    typeof snap.remainingSeconds === "number" &&
+    Number.isFinite(snap.remainingSeconds)
+      ? Math.max(0, Math.floor(snap.remainingSeconds))
+      : fallbackSeconds;
+
+  if (running && endAt) {
+    rem = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+  }
+
+  const stillRunning = running && rem > 0;
+  return {
+    rem,
+    running: stillRunning,
+    targetEndTime: stillRunning ? endAt : null,
+  };
+}
+
+function readInitialTasks(): TodoTaskItem[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_TASKS_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEYS.tasks);
     if (!raw) return INITIAL_TODO_TASKS;
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
   } catch {
     // ignore storage errors
   }
   return INITIAL_TODO_TASKS;
 }
 
-function loadSavedSettings(): SettingsData {
+function readInitialSettings(): AppSettingsState {
   try {
-    const raw = window.localStorage.getItem(STORAGE_SETTINGS_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEYS.settings);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        attentionCheck: Boolean(
+          parsed.attentionCheck ?? DEFAULT_SETTINGS.attentionCheck,
+        ),
+        fiveSecondPause: Boolean(
+          parsed.fiveSecondPause ??
+          parsed.pauseOnDistractingSites ??
+          DEFAULT_SETTINGS.fiveSecondPause,
+        ),
+        brownNoise: Boolean(parsed.brownNoise ?? DEFAULT_SETTINGS.brownNoise),
+        nudgesAvoided: Number(
+          parsed.nudgesAvoided ?? DEFAULT_SETTINGS.nudgesAvoided,
+        ),
+      };
+    }
   } catch {
     // ignore storage errors
   }
   return DEFAULT_SETTINGS;
 }
 
+function readInitialSettingsData(): SettingsData {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.settingsData);
+    if (!raw) return DEFAULT_SETTINGS_DATA;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return {
+        ...DEFAULT_SETTINGS_DATA,
+        ...parsed,
+        user: {
+          ...DEFAULT_SETTINGS_DATA.user,
+          ...(parsed.user && typeof parsed.user === "object"
+            ? parsed.user
+            : {}),
+        },
+        attentionCheck: {
+          ...DEFAULT_SETTINGS_DATA.attentionCheck,
+          ...(parsed.attentionCheck && typeof parsed.attentionCheck === "object"
+            ? parsed.attentionCheck
+            : {}),
+        },
+        distractingSites: {
+          ...DEFAULT_SETTINGS_DATA.distractingSites,
+          ...(parsed.distractingSites &&
+          typeof parsed.distractingSites === "object"
+            ? parsed.distractingSites
+            : {}),
+        },
+        reminders: {
+          ...DEFAULT_SETTINGS_DATA.reminders,
+          ...(parsed.reminders && typeof parsed.reminders === "object"
+            ? parsed.reminders
+            : {}),
+        },
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SETTINGS_DATA;
+}
+
+function readInitialTimerSnapshot(
+  fallbackTasks: TodoTaskItem[],
+): TimerSnapshot {
+  const fallbackTask =
+    fallbackTasks.find((t) => !t.done) ?? fallbackTasks[0] ?? null;
+  const fallbackSeconds =
+    Math.max(1, Number(fallbackTask?.focusMinutes) || 25) * 60;
+
+  const base: TimerSnapshot = {
+    timerMode: "task",
+    timerPhase: "focus",
+    selectedTaskId: fallbackTask?.id ?? "",
+    customMinutes: 25,
+    customBreakMinutes: 5,
+    remainingSeconds: fallbackSeconds,
+    timerLocked: false,
+    timerRunning: false,
+    targetEndTime: null,
+    updatedAt: 0,
+  };
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.timer);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return base;
+
+    const { rem, running, targetEndTime } = computeRemainingFromSnapshot(
+      parsed,
+      fallbackSeconds,
+    );
+
+    return {
+      timerMode: parsed.timerMode === "free" ? "free" : "task",
+      timerPhase: parsed.timerPhase === "break" ? "break" : "focus",
+      selectedTaskId:
+        typeof parsed.selectedTaskId === "string" && parsed.selectedTaskId
+          ? parsed.selectedTaskId
+          : base.selectedTaskId,
+      customMinutes: Math.max(1, Number(parsed.customMinutes) || 25),
+      customBreakMinutes: Math.max(1, Number(parsed.customBreakMinutes) || 5),
+      remainingSeconds: rem,
+      timerLocked: Boolean(parsed.timerLocked || running),
+      timerRunning: running,
+      targetEndTime,
+      updatedAt:
+        typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+    };
+  } catch {
+    return base;
+  }
+}
+
+function detectPopupViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("full") === "1") return false;
+  if (params.get("popup") === "1" || params.get("view") === "popup") {
+    return true;
+  }
+
+  try {
+    if (
+      typeof chrome !== "undefined" &&
+      chrome.extension &&
+      typeof chrome.extension.getViews === "function"
+    ) {
+      const popupViews = chrome.extension.getViews({ type: "popup" });
+      if (Array.isArray(popupViews) && popupViews.includes(window)) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore extension view check errors
+  }
+
+  const isExtensionProtocol =
+    typeof window.location !== "undefined" &&
+    window.location.protocol === "chrome-extension:";
+  if (isExtensionProtocol) {
+    return window.innerWidth <= 520;
+  }
+
+  return window.innerWidth > 0 && window.innerWidth <= 420;
+}
+
+function openFullTabView(hashView: "home" | "settings") {
+  if (typeof window === "undefined") return;
+  const baseUrl =
+    typeof chrome !== "undefined" && chrome.runtime?.getURL
+      ? chrome.runtime.getURL("index.html")
+      : `${window.location.origin}${window.location.pathname}`;
+  const targetUrl = `${baseUrl}?full=1#${hashView}`;
+
+  if (typeof chrome !== "undefined" && chrome.tabs?.create) {
+    chrome.tabs.create({ url: targetUrl });
+    window.close?.();
+    return;
+  }
+
+  window.open(targetUrl, "_blank", "noopener,noreferrer");
+}
+
 export default function App() {
-  const [activeNav, setActiveNav] = useState<NavKey>(() => loadSavedNav());
-  const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const [tasks, setTasks] = useState<TodoTaskItem[]>(() => loadSavedTasks());
-  const [settings, setSettings] = useState<SettingsData>(() =>
-    loadSavedSettings(),
+  const instanceId = useRef<string>(
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `inst-${Math.random().toString(36).slice(2, 10)}`,
   );
-  const [signedOutBanner, setSignedOutBanner] = useState<boolean>(false);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const lastAppliedUpdatedAt = useRef<number>(0);
 
-  const selectableTasks = useMemo(() => tasks.filter((t) => !t.done), [tasks]);
-  const [timerMode, setTimerMode] = useState<TimerMode>("free");
-  const [timerPhase, setTimerPhase] = useState<SessionPhase>("focus");
+  const [now, setNow] = useState<Date>(() => new Date());
+  const [tasks, setTasks] = useState<TodoTaskItem[]>(readInitialTasks);
+  const initialSnap = useMemo(
+    () => readInitialTimerSnapshot(tasks),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const [settings, setSettings] =
+    useState<AppSettingsState>(readInitialSettings);
+  const [settingsData, setSettingsData] = useState<SettingsData>(
+    readInitialSettingsData,
+  );
+  const [activeNav, setActiveNav] = useState<NavKey>(() => {
+    const hash = window.location.hash.replace("#", "");
+    return isValidNavKey(hash) ? hash : "home";
+  });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [isPopupView, setIsPopupView] = useState<boolean>(() =>
+    detectPopupViewport(),
+  );
+
+  const [timerMode, setTimerMode] = useState<TimerMode>(initialSnap.timerMode);
+  const [timerPhase, setTimerPhase] = useState<SessionPhase>(
+    initialSnap.timerPhase,
+  );
   const [selectedTaskId, setSelectedTaskId] = useState<string>(
-    () => selectableTasks[0]?.id ?? "",
+    initialSnap.selectedTaskId,
   );
-  const [lockedSessionTaskId, setLockedSessionTaskId] = useState<string | null>(
-    null,
+  const [customMinutes, setCustomMinutes] = useState<number>(
+    initialSnap.customMinutes,
   );
-  const [customMinutes, setCustomMinutes] = useState<number>(25);
-  const [customBreakMinutes, setCustomBreakMinutes] = useState<number>(5);
-
-  const activeTask = useMemo(
-    () =>
-      selectableTasks.find((t) => t.id === selectedTaskId) ??
-      selectableTasks[0] ??
-      null,
-    [selectableTasks, selectedTaskId],
+  const [customBreakMinutes, setCustomBreakMinutes] = useState<number>(
+    initialSnap.customBreakMinutes,
   );
-
-  const lockedSessionTask = useMemo(
-    () =>
-      lockedSessionTaskId
-        ? (tasks.find((t) => t.id === lockedSessionTaskId) ?? null)
-        : null,
-    [tasks, lockedSessionTaskId],
+  const [timerRunning, setTimerRunning] = useState<boolean>(
+    initialSnap.timerRunning,
   );
-
-  const breakMinutes = useMemo(
-    () =>
-      timerMode === "task"
-        ? Math.max(1, activeTask?.breakMinutes ?? 5)
-        : Math.max(1, Math.min(120, Number(customBreakMinutes) || 5)),
-    [timerMode, activeTask, customBreakMinutes],
+  const [timerLocked, setTimerLocked] = useState<boolean>(
+    initialSnap.timerLocked,
   );
-
-  const focusMinutes = useMemo(
-    () =>
-      timerMode === "task"
-        ? Math.max(1, activeTask?.focusMinutes ?? 25)
-        : Math.max(1, Math.min(240, Number(customMinutes) || 25)),
-    [timerMode, activeTask, customMinutes],
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(
+    initialSnap.remainingSeconds,
   );
-
-  const activeMinutes = timerPhase === "break" ? breakMinutes : focusMinutes;
-
-  const [remainingSeconds, setRemainingSeconds] = useState<number>(25 * 60);
-  const [timerRunning, setTimerRunning] = useState<boolean>(false);
-  const [timerLocked, setTimerLocked] = useState<boolean>(false);
-  const [timerStatusNote, setTimerStatusNote] = useState<string>("");
-
-  const savedFocusSecondsRef = useRef<number | null>(null);
-  const savedFocusLockedRef = useRef<boolean>(false);
-  const skipNextResetRef = useRef<boolean>(false);
-  const prevConfigKeyRef = useRef<string>(
-    `${timerMode}|${timerPhase}|${activeTask?.id ?? ""}|${activeMinutes}`,
+  const [targetEndTime, setTargetEndTime] = useState<number | null>(
+    initialSnap.targetEndTime,
   );
+  const [statusNote, setStatusNote] = useState<string>("");
 
   useEffect(() => {
-    const configKey = `${timerMode}|${timerPhase}|${activeTask?.id ?? ""}|${activeMinutes}`;
-    if (prevConfigKeyRef.current === configKey) return;
-    prevConfigKeyRef.current = configKey;
+    const clockId = window.setInterval(() => {
+      setNow(new Date());
+    }, 1000);
+    return () => window.clearInterval(clockId);
+  }, []);
 
-    if (skipNextResetRef.current) {
-      skipNextResetRef.current = false;
-      return;
+  const activeUser = useMemo(() => {
+    const name = settingsData.user?.name?.trim() || DEFAULT_USER.name;
+    const initial =
+      settingsData.user?.initial?.trim().toUpperCase().slice(0, 2) ||
+      name[0]?.toUpperCase() ||
+      DEFAULT_USER.initial;
+    return { name, initial };
+  }, [settingsData.user]);
+
+  useEffect(() => {
+    lastAppliedUpdatedAt.current = initialSnap.updatedAt;
+  }, [initialSnap.updatedAt]);
+
+  const activeTask = useMemo(() => {
+    const selectable = tasks.filter((t) => !t.done);
+    return (
+      selectable.find((t) => t.id === selectedTaskId) ??
+      tasks.find((t) => t.id === selectedTaskId) ??
+      selectable[0] ??
+      null
+    );
+  }, [tasks, selectedTaskId]);
+
+  const currentTaskAtNow = useMemo(() => {
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    const todayIso = `${y}-${m}-${d}`;
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+    return (
+      tasks.find((task) => {
+        if (task.done || task.date !== todayIso) return false;
+        const startMin = parseHhMmToMinutes(task.startTime);
+        if (startMin < 0) return false;
+        const focusMin = Math.max(1, Number(task.focusMinutes) || 25);
+        return nowMinutes >= startMin && nowMinutes < startMin + focusMin;
+      }) ?? null
+    );
+  }, [tasks, now]);
+
+  const popupTask = useMemo(() => {
+    if (timerRunning || timerLocked) {
+      return timerMode === "task" ? activeTask : null;
     }
+    return currentTaskAtNow;
+  }, [timerRunning, timerLocked, timerMode, activeTask, currentTaskAtNow]);
 
-    savedFocusSecondsRef.current = null;
-    savedFocusLockedRef.current = false;
-    setTimerRunning(false);
-    setRemainingSeconds(activeMinutes * 60);
-  }, [timerMode, timerPhase, activeTask?.id, activeMinutes]);
+  const popupNoTaskLabel = useMemo(() => {
+    if ((timerRunning || timerLocked) && timerMode === "free") {
+      return "Free Focus Session";
+    }
+    return "No Task";
+  }, [timerRunning, timerLocked, timerMode]);
 
-  useEffect(() => {
+  const popupRemainingSeconds = useMemo(() => {
+    if (popupTask) {
+      if (
+        activeTask &&
+        popupTask.id === activeTask.id &&
+        timerMode === "task"
+      ) {
+        return remainingSeconds;
+      }
+      const mins =
+        timerPhase === "break"
+          ? Math.max(1, Number(popupTask.breakMinutes) || 5)
+          : Math.max(1, Number(popupTask.focusMinutes) || 25);
+      return mins * 60;
+    }
+    if ((timerRunning || timerLocked) && timerMode === "free") {
+      return remainingSeconds;
+    }
+    return 0;
+  }, [
+    popupTask,
+    activeTask,
+    timerMode,
+    remainingSeconds,
+    timerPhase,
+    timerRunning,
+    timerLocked,
+  ]);
+
+  const activeMinutes = useMemo(() => {
+    if (timerPhase === "break") {
+      return timerMode === "task"
+        ? Math.max(1, Number(activeTask?.breakMinutes) || 5)
+        : Math.max(1, Number(customBreakMinutes) || 5);
+    }
+    return timerMode === "task"
+      ? Math.max(1, Number(activeTask?.focusMinutes) || 25)
+      : Math.max(1, Number(customMinutes) || 25);
+  }, [timerPhase, timerMode, activeTask, customMinutes, customBreakMinutes]);
+
+  const broadcastTimerAction = useCallback(
+    (nextSnap: Omit<TimerSnapshot, "updatedAt" | "senderId">) => {
+      const payload: TimerSnapshot = {
+        ...nextSnap,
+        updatedAt: Date.now(),
+        senderId: instanceId.current,
+      };
+      lastAppliedUpdatedAt.current = payload.updatedAt;
+
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.timer,
+          JSON.stringify(payload),
+        );
+        if (typeof chrome !== "undefined" && chrome.storage?.local) {
+          chrome.storage.local.set({ [STORAGE_KEYS.timer]: payload });
+        }
+        channelRef.current?.postMessage({
+          type: "timer",
+          senderId: instanceId.current,
+          payload,
+        });
+      } catch {
+        // ignore storage/channel errors
+      }
+    },
+    [],
+  );
+
+  const handleNavigate = useCallback((nextNav: NavKey) => {
+    setActiveNav(nextNav);
+    if (typeof window !== "undefined") {
+      window.location.hash = `#${nextNav}`;
+    }
     try {
-      window.localStorage.setItem(STORAGE_NAV_KEY, activeNav);
+      channelRef.current?.postMessage({
+        type: "nav",
+        senderId: instanceId.current,
+        payload: nextNav,
+      });
     } catch {
-      // ignore storage errors
+      // ignore channel errors
     }
-  }, [activeNav]);
+  }, []);
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_TASKS_KEY, JSON.stringify(tasks));
+      window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({ [STORAGE_KEYS.tasks]: tasks });
+      }
+      channelRef.current?.postMessage({
+        type: "tasks",
+        senderId: instanceId.current,
+        payload: tasks,
+      });
     } catch {
       // ignore storage errors
     }
@@ -221,303 +602,944 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
-        STORAGE_SETTINGS_KEY,
+        STORAGE_KEYS.settings,
         JSON.stringify(settings),
       );
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({ [STORAGE_KEYS.settings]: settings });
+      }
+      channelRef.current?.postMessage({
+        type: "settings",
+        senderId: instanceId.current,
+        payload: settings,
+      });
     } catch {
       // ignore storage errors
     }
   }, [settings]);
 
   useEffect(() => {
-    if (!signedOutBanner) return;
-    const timer = window.setTimeout(() => {
-      setSignedOutBanner(false);
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [signedOutBanner]);
-
-  const resumeSavedFocusAfterBreak = (noteMessage: string) => {
-    const restoredSeconds =
-      savedFocusSecondsRef.current !== null
-        ? savedFocusSecondsRef.current
-        : focusMinutes * 60;
-    const restoredLocked = savedFocusLockedRef.current;
-
-    savedFocusSecondsRef.current = null;
-    savedFocusLockedRef.current = false;
-
-    skipNextResetRef.current = true;
-    setTimerPhase("focus");
-    setRemainingSeconds(restoredSeconds);
-    setTimerRunning(false);
-    setTimerLocked(restoredLocked);
-    setTimerStatusNote(noteMessage);
-  };
-
-  const completeCurrentSession = () => {
-    if (timerPhase === "break") {
-      resumeSavedFocusAfterBreak(
-        "Break selesai — timer utama dipulihkan (auto pause), klik Start untuk melanjutkan.",
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.settingsData,
+        JSON.stringify(settingsData),
       );
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({
+          [STORAGE_KEYS.settingsData]: settingsData,
+        });
+      }
+      channelRef.current?.postMessage({
+        type: "settingsData",
+        senderId: instanceId.current,
+        payload: settingsData,
+      });
+    } catch {
+      // ignore storage errors
+    }
+  }, [settingsData]);
+
+  const applyExternalTimerSnapshot = useCallback(
+    (rawSnap: unknown) => {
+      if (!rawSnap || typeof rawSnap !== "object") return;
+      const snap = rawSnap as Partial<TimerSnapshot>;
+      if (snap.senderId && snap.senderId === instanceId.current) return;
+
+      const incomingTs =
+        typeof snap.updatedAt === "number" ? snap.updatedAt : Date.now();
+      if (incomingTs < lastAppliedUpdatedAt.current) return;
+      lastAppliedUpdatedAt.current = incomingTs;
+
+      const nextMode = snap.timerMode === "free" ? "free" : "task";
+      const nextPhase = snap.timerPhase === "break" ? "break" : "focus";
+      const nextTaskId =
+        typeof snap.selectedTaskId === "string" && snap.selectedTaskId
+          ? snap.selectedTaskId
+          : selectedTaskId;
+      const nextCustomMin =
+        typeof snap.customMinutes === "number"
+          ? Math.max(1, snap.customMinutes)
+          : customMinutes;
+      const nextBreakMin =
+        typeof snap.customBreakMinutes === "number"
+          ? Math.max(1, snap.customBreakMinutes)
+          : customBreakMinutes;
+
+      const {
+        rem,
+        running,
+        targetEndTime: nextEnd,
+      } = computeRemainingFromSnapshot(snap, remainingSeconds);
+
+      setTimerMode(nextMode);
+      setTimerPhase(nextPhase);
+      if (nextTaskId) setSelectedTaskId(nextTaskId);
+      setCustomMinutes(nextCustomMin);
+      setCustomBreakMinutes(nextBreakMin);
+      setRemainingSeconds(rem);
+      setTargetEndTime(nextEnd);
+      setTimerRunning(running);
+      setTimerLocked(Boolean(snap.timerLocked || running));
+    },
+    [selectedTaskId, customMinutes, customBreakMinutes, remainingSeconds],
+  );
+
+  useEffect(() => {
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel(CHANNEL_NAME);
+        channelRef.current = bc;
+        bc.onmessage = (event: MessageEvent) => {
+          const msg = event.data;
+          if (!msg || typeof msg !== "object") return;
+          if (msg.senderId === instanceId.current) return;
+
+          if (msg.type === "timer") {
+            applyExternalTimerSnapshot(msg.payload);
+          } else if (msg.type === "tasks" && Array.isArray(msg.payload)) {
+            setTasks(msg.payload as TodoTaskItem[]);
+          } else if (
+            msg.type === "settings" &&
+            msg.payload &&
+            typeof msg.payload === "object"
+          ) {
+            setSettings((prev) => ({
+              ...prev,
+              ...(msg.payload as Partial<AppSettingsState>),
+            }));
+          } else if (
+            msg.type === "settingsData" &&
+            msg.payload &&
+            typeof msg.payload === "object"
+          ) {
+            setSettingsData((prev) => ({
+              ...prev,
+              ...(msg.payload as Partial<SettingsData>),
+            }));
+          } else if (msg.type === "nav" && isValidNavKey(msg.payload)) {
+            setActiveNav(msg.payload);
+          }
+        };
+      }
+    } catch {
+      // ignore BroadcastChannel errors
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.tasks && e.newValue) {
+        try {
+          const nextTasks = JSON.parse(e.newValue);
+          if (Array.isArray(nextTasks)) setTasks(nextTasks as TodoTaskItem[]);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.settings && e.newValue) {
+        try {
+          const nextSettings = JSON.parse(e.newValue);
+          if (nextSettings && typeof nextSettings === "object") {
+            setSettings((prev) => ({
+              ...prev,
+              ...(nextSettings as Partial<AppSettingsState>),
+            }));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.settingsData && e.newValue) {
+        try {
+          const nextSettingsData = JSON.parse(e.newValue);
+          if (nextSettingsData && typeof nextSettingsData === "object") {
+            setSettingsData((prev) => ({
+              ...prev,
+              ...(nextSettingsData as Partial<SettingsData>),
+            }));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.timer && e.newValue) {
+        try {
+          applyExternalTimerSnapshot(JSON.parse(e.newValue));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const onChromeStorageChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      areaName: string,
+    ) => {
+      if (areaName !== "local") return;
+      const taskChange = changes[STORAGE_KEYS.tasks]?.newValue;
+      if (Array.isArray(taskChange)) {
+        setTasks(taskChange as TodoTaskItem[]);
+      }
+      const settingsChange = changes[STORAGE_KEYS.settings]?.newValue;
+      if (settingsChange && typeof settingsChange === "object") {
+        setSettings((prev) => ({
+          ...prev,
+          ...(settingsChange as Partial<AppSettingsState>),
+        }));
+      }
+      const settingsDataChange = changes[STORAGE_KEYS.settingsData]?.newValue;
+      if (settingsDataChange && typeof settingsDataChange === "object") {
+        setSettingsData((prev) => ({
+          ...prev,
+          ...(settingsDataChange as Partial<SettingsData>),
+        }));
+      }
+      const timerChange = changes[STORAGE_KEYS.timer]?.newValue;
+      if (timerChange !== undefined) {
+        applyExternalTimerSnapshot(timerChange);
+      }
+    };
+
+    const onHashChange = () => {
+      const hash = window.location.hash.replace("#", "");
+      if (isValidNavKey(hash)) {
+        setActiveNav(hash);
+      }
+    };
+
+    const onResize = () => {
+      setIsPopupView(detectPopupViewport());
+    };
+
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("resize", onResize);
+
+    if (typeof chrome !== "undefined" && chrome.storage?.local) {
+      chrome.storage.local.get(
+        [
+          STORAGE_KEYS.tasks,
+          STORAGE_KEYS.settings,
+          STORAGE_KEYS.settingsData,
+          STORAGE_KEYS.timer,
+        ],
+        (items: Record<string, unknown>) => {
+          if (chrome.runtime?.lastError || !items) return;
+
+          const nextTasks = items[STORAGE_KEYS.tasks];
+          if (Array.isArray(nextTasks)) {
+            setTasks(nextTasks as TodoTaskItem[]);
+          }
+
+          const nextSettings = items[STORAGE_KEYS.settings];
+          if (nextSettings && typeof nextSettings === "object") {
+            setSettings((prev) => ({
+              ...prev,
+              ...(nextSettings as Partial<AppSettingsState>),
+            }));
+          }
+
+          const nextSettingsData = items[STORAGE_KEYS.settingsData];
+          if (nextSettingsData && typeof nextSettingsData === "object") {
+            setSettingsData((prev) => ({
+              ...prev,
+              ...(nextSettingsData as Partial<SettingsData>),
+            }));
+          }
+
+          if (items[STORAGE_KEYS.timer] !== undefined) {
+            applyExternalTimerSnapshot(items[STORAGE_KEYS.timer]);
+          }
+        },
+      );
+    }
+
+    if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(onChromeStorageChanged);
+    }
+
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("resize", onResize);
+      if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+        chrome.storage.onChanged.removeListener(onChromeStorageChanged);
+      }
+      if (bc) {
+        bc.close();
+        channelRef.current = null;
+      }
+    };
+  }, [applyExternalTimerSnapshot]);
+
+  useEffect(() => {
+    if (!timerRunning || !targetEndTime) return;
+
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000));
+      setRemainingSeconds(left);
+      if (left <= 0) {
+        setTimerRunning(false);
+        setTargetEndTime(null);
+      }
+    };
+
+    tick();
+    const intervalId = window.setInterval(tick, 250);
+    return () => window.clearInterval(intervalId);
+  }, [timerRunning, targetEndTime]);
+
+  const handleSelectTask = useCallback(
+    (taskId: string) => {
+      if (timerRunning || timerLocked) return;
+      const target = tasks.find((t) => t.id === taskId);
+      const mins = Math.max(1, Number(target?.focusMinutes) || 25);
+      const secs = mins * 60;
+
+      setSelectedTaskId(taskId);
+      setTimerMode("task");
+      setTimerPhase("focus");
+      setRemainingSeconds(secs);
+      setTargetEndTime(null);
+      setStatusNote("");
+
+      broadcastTimerAction({
+        timerMode: "task",
+        timerPhase: "focus",
+        selectedTaskId: taskId,
+        customMinutes,
+        customBreakMinutes,
+        remainingSeconds: secs,
+        timerLocked: false,
+        timerRunning: false,
+        targetEndTime: null,
+      });
+    },
+    [
+      tasks,
+      timerRunning,
+      timerLocked,
+      customMinutes,
+      customBreakMinutes,
+      broadcastTimerAction,
+    ],
+  );
+
+  const handleStartTaskSession = useCallback(
+    (task: TodoTaskItem) => {
+      const mins = Math.max(1, Number(task.focusMinutes) || 25);
+      const secs = mins * 60;
+      const endAt = Date.now() + secs * 1000;
+
+      setSelectedTaskId(task.id);
+      setTimerMode("task");
+      setTimerPhase("focus");
+      setRemainingSeconds(secs);
+      setTargetEndTime(endAt);
+      setTimerRunning(true);
+      setTimerLocked(true);
+      setStatusNote(`Fokus dimulai: ${task.title}`);
+      handleNavigate("timer");
+
+      broadcastTimerAction({
+        timerMode: "task",
+        timerPhase: "focus",
+        selectedTaskId: task.id,
+        customMinutes,
+        customBreakMinutes,
+        remainingSeconds: secs,
+        timerLocked: true,
+        timerRunning: true,
+        targetEndTime: endAt,
+      });
+    },
+    [customMinutes, customBreakMinutes, broadcastTimerAction, handleNavigate],
+  );
+
+  const handleDashboardStartFocus = useCallback(
+    (taskId?: string | null) => {
+      if (timerRunning || timerLocked) {
+        return;
+      }
+
+      if (taskId) {
+        const matched = tasks.find((t) => t.id === taskId);
+        if (matched) {
+          const secs = Math.max(1, Number(matched.focusMinutes) || 25) * 60;
+          const endAt = Date.now() + secs * 1000;
+
+          setSelectedTaskId(matched.id);
+          setTimerMode("task");
+          setTimerPhase("focus");
+          setRemainingSeconds(secs);
+          setTargetEndTime(endAt);
+          setTimerRunning(true);
+          setTimerLocked(true);
+          setStatusNote(`Fokus dimulai: ${matched.title}`);
+
+          broadcastTimerAction({
+            timerMode: "task",
+            timerPhase: "focus",
+            selectedTaskId: matched.id,
+            customMinutes,
+            customBreakMinutes,
+            remainingSeconds: secs,
+            timerLocked: true,
+            timerRunning: true,
+            targetEndTime: endAt,
+          });
+          return;
+        }
+      }
+
+      const secs = Math.max(1, Number(customMinutes) || 25) * 60;
+      const endAt = Date.now() + secs * 1000;
+      const fallbackId = activeTask?.id ?? selectedTaskId;
+
+      setTimerMode("free");
+      setTimerPhase("focus");
+      setRemainingSeconds(secs);
+      setTargetEndTime(endAt);
+      setTimerRunning(true);
+      setTimerLocked(true);
+      setStatusNote("Free focus session dimulai.");
+
+      broadcastTimerAction({
+        timerMode: "free",
+        timerPhase: "focus",
+        selectedTaskId: fallbackId,
+        customMinutes,
+        customBreakMinutes,
+        remainingSeconds: secs,
+        timerLocked: true,
+        timerRunning: true,
+        targetEndTime: endAt,
+      });
+    },
+    [
+      timerRunning,
+      timerLocked,
+      tasks,
+      customMinutes,
+      customBreakMinutes,
+      activeTask,
+      selectedTaskId,
+      broadcastTimerAction,
+    ],
+  );
+
+  const handleToggleRunning = useCallback(() => {
+    const targetTask = popupTask ?? activeTask;
+    const taskId = targetTask?.id ?? selectedTaskId;
+
+    if (timerRunning) {
+      const left = targetEndTime
+        ? Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000))
+        : remainingSeconds;
+
+      setRemainingSeconds(left);
+      setTargetEndTime(null);
+      setTimerRunning(false);
+
+      broadcastTimerAction({
+        timerMode,
+        timerPhase,
+        selectedTaskId: taskId,
+        customMinutes,
+        customBreakMinutes,
+        remainingSeconds: left,
+        timerLocked: true,
+        timerRunning: false,
+        targetEndTime: null,
+      });
       return;
     }
 
-    savedFocusSecondsRef.current = null;
-    savedFocusLockedRef.current = false;
-    setTimerRunning(false);
-    setTimerLocked(false);
-    setLockedSessionTaskId(null);
+    const modeForStart: TimerMode = popupTask ? "task" : timerMode;
+    const minsForStart =
+      timerPhase === "break"
+        ? modeForStart === "task"
+          ? Math.max(1, Number(targetTask?.breakMinutes) || 5)
+          : Math.max(1, Number(customBreakMinutes) || 5)
+        : modeForStart === "task"
+          ? Math.max(1, Number(targetTask?.focusMinutes) || 25)
+          : Math.max(1, Number(customMinutes) || 25);
 
-    if (timerMode === "task" && activeTask) {
-      setTasks((prev) =>
-        prev.map((item) =>
-          item.id === activeTask.id ? { ...item, done: true } : item,
-        ),
-      );
-      setTimerStatusNote(
-        `Task "${activeTask.title}" selesai & masuk Done (+Task Progress di Dashboard).`,
-      );
-    } else {
-      setTimerStatusNote(
-        "Free timer selesai — mode timer biasa tidak mengubah Task Progress di Dashboard.",
-      );
+    const baseSecs =
+      remainingSeconds > 0 ? remainingSeconds : minsForStart * 60;
+    const endAt = Date.now() + baseSecs * 1000;
+
+    if (targetTask) {
+      setSelectedTaskId(targetTask.id);
     }
-    setRemainingSeconds(focusMinutes * 60);
-  };
+    setTimerMode(modeForStart);
+    setRemainingSeconds(baseSecs);
+    setTargetEndTime(endAt);
+    setTimerRunning(true);
+    setTimerLocked(true);
 
-  useEffect(() => {
-    if (!timerRunning) return;
-    const id = window.setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          completeCurrentSession();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
-  });
+    broadcastTimerAction({
+      timerMode: modeForStart,
+      timerPhase,
+      selectedTaskId: taskId,
+      customMinutes,
+      customBreakMinutes,
+      remainingSeconds: baseSecs,
+      timerLocked: true,
+      timerRunning: true,
+      targetEndTime: endAt,
+    });
+  }, [
+    popupTask,
+    activeTask,
+    selectedTaskId,
+    timerRunning,
+    targetEndTime,
+    remainingSeconds,
+    timerMode,
+    timerPhase,
+    customMinutes,
+    customBreakMinutes,
+    broadcastTimerAction,
+  ]);
 
-  const handleTakeBreak = () => {
-    if (timerPhase === "break") return;
+  const handleTakeBreak = useCallback(() => {
+    const targetTask = popupTask ?? activeTask;
+    const modeForBreak: TimerMode = popupTask ? "task" : timerMode;
+    const breakMins =
+      modeForBreak === "task"
+        ? Math.max(1, Number(targetTask?.breakMinutes) || 5)
+        : Math.max(1, Number(customBreakMinutes) || 5);
+    const secs = breakMins * 60;
+    const endAt = Date.now() + secs * 1000;
+    const taskId = targetTask?.id ?? selectedTaskId;
 
-    if (savedFocusSecondsRef.current === null) {
-      savedFocusSecondsRef.current = remainingSeconds;
-      savedFocusLockedRef.current = timerLocked || timerRunning;
+    if (targetTask) {
+      setSelectedTaskId(targetTask.id);
     }
-
-    skipNextResetRef.current = true;
+    setTimerMode(modeForBreak);
     setTimerPhase("break");
-    setRemainingSeconds(breakMinutes * 60);
+    setRemainingSeconds(secs);
+    setTargetEndTime(endAt);
     setTimerRunning(true);
     setTimerLocked(true);
-    setTimerStatusNote(
-      `Timer utama di-pause — break ${breakMinutes} menit berjalan, setelah habis lanjut ke timer utama terakhir.`,
-    );
-  };
+    setStatusNote(`Break dimulai (${breakMins}m).`);
 
-  const handleResetTimer = () => {
-    savedFocusSecondsRef.current = null;
-    savedFocusLockedRef.current = false;
-    skipNextResetRef.current = true;
+    broadcastTimerAction({
+      timerMode: modeForBreak,
+      timerPhase: "break",
+      selectedTaskId: taskId,
+      customMinutes,
+      customBreakMinutes,
+      remainingSeconds: secs,
+      timerLocked: true,
+      timerRunning: true,
+      targetEndTime: endAt,
+    });
+  }, [
+    popupTask,
+    activeTask,
+    timerMode,
+    customBreakMinutes,
+    selectedTaskId,
+    customMinutes,
+    broadcastTimerAction,
+  ]);
+
+  const handleResetTimer = useCallback(() => {
+    const focusMins =
+      timerMode === "task"
+        ? Math.max(1, Number(activeTask?.focusMinutes) || 25)
+        : Math.max(1, Number(customMinutes) || 25);
+    const secs = focusMins * 60;
+    const taskId = activeTask?.id ?? selectedTaskId;
+
     setTimerRunning(false);
     setTimerLocked(false);
-    setLockedSessionTaskId(null);
+    setTargetEndTime(null);
     setTimerPhase("focus");
-    setRemainingSeconds(focusMinutes * 60);
-    setTimerStatusNote("");
-  };
+    setRemainingSeconds(secs);
+    setStatusNote("Timer di-reset.");
 
-  const currentUser = settings.user || INITIAL_DASHBOARD.user;
+    broadcastTimerAction({
+      timerMode,
+      timerPhase: "focus",
+      selectedTaskId: taskId,
+      customMinutes,
+      customBreakMinutes,
+      remainingSeconds: secs,
+      timerLocked: false,
+      timerRunning: false,
+      targetEndTime: null,
+    });
+  }, [
+    timerMode,
+    activeTask,
+    selectedTaskId,
+    customMinutes,
+    customBreakMinutes,
+    broadcastTimerAction,
+  ]);
 
-  const handleCreateTask = (newTask: TodoTaskItem) => {
-    setTasks((prev) => [...prev, newTask]);
-  };
+  const handleCompleteSession = useCallback(() => {
+    const taskId = activeTask?.id ?? selectedTaskId;
+    const focusMins =
+      timerMode === "task"
+        ? Math.max(1, Number(activeTask?.focusMinutes) || 25)
+        : Math.max(1, Number(customMinutes) || 25);
+    const nextSecs = focusMins * 60;
 
-  const handleUpdateTask = (updated: TodoTaskItem) => {
-    setTasks((prev) =>
-      prev.map((item) => (item.id === updated.id ? updated : item)),
-    );
-  };
-
-  const handleToggleDone = (taskId: string) => {
-    setTasks((prev) =>
-      prev.map((item) =>
-        item.id === taskId ? { ...item, done: !item.done } : item,
-      ),
-    );
-  };
-
-  const handleRemoveTask = (taskId: string) => {
-    setTasks((prev) => prev.filter((item) => item.id !== taskId));
-  };
-
-  const handleStartTaskInTimer = (task: TodoTaskItem) => {
-    savedFocusSecondsRef.current = null;
-    savedFocusLockedRef.current = false;
-    skipNextResetRef.current = true;
-    setTimerMode("task");
+    setTimerRunning(false);
+    setTimerLocked(false);
+    setTargetEndTime(null);
     setTimerPhase("focus");
-    setSelectedTaskId(task.id);
-    setLockedSessionTaskId(task.id);
-    setRemainingSeconds(Math.max(1, task.focusMinutes) * 60);
-    setTimerRunning(true);
-    setTimerLocked(true);
-    setTimerStatusNote("");
-    setActiveNav("timer");
-  };
+    setRemainingSeconds(nextSecs);
 
-  const handleStartFocusFromDashboard = (taskId?: string | null) => {
-    if (taskId) {
-      const matched = tasks.find((t) => t.id === taskId);
-      if (matched) {
-        handleStartTaskInTimer(matched);
-        return;
-      }
+    if (timerPhase === "break") {
+      setStatusNote("Break selesai. Siap lanjut fokus.");
+    } else if (timerMode === "task" && activeTask) {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === activeTask.id ? { ...t, done: true } : t)),
+      );
+      setStatusNote(`Task "${activeTask.title}" selesai!`);
+    } else {
+      setStatusNote("Sesi fokus selesai.");
     }
-    setActiveNav("timer");
-  };
 
-  const handleSignOut = () => {
-    setSignedOutBanner(true);
-    setActiveNav("home");
-  };
+    broadcastTimerAction({
+      timerMode,
+      timerPhase: "focus",
+      selectedTaskId: taskId,
+      customMinutes,
+      customBreakMinutes,
+      remainingSeconds: nextSecs,
+      timerLocked: false,
+      timerRunning: false,
+      targetEndTime: null,
+    });
+  }, [
+    timerPhase,
+    timerMode,
+    activeTask,
+    selectedTaskId,
+    customMinutes,
+    customBreakMinutes,
+    broadcastTimerAction,
+  ]);
 
-  const dashboardData: DashboardData = {
-    ...INITIAL_DASHBOARD,
-    user: currentUser,
-  };
+  const handleTogglePopupSetting = useCallback(
+    (
+      key: "attentionCheck" | "fiveSecondPause" | "brownNoise",
+      nextValue: boolean,
+    ) => {
+      setSettings((prev) => ({
+        ...prev,
+        [key]: nextValue,
+        ...(key === "fiveSecondPause"
+          ? { pauseOnDistractingSites: nextValue }
+          : {}),
+      }));
+
+      if (key === "attentionCheck") {
+        setSettingsData((prev) => ({
+          ...prev,
+          attentionCheck: { ...prev.attentionCheck, useCamera: nextValue },
+        }));
+      } else if (key === "fiveSecondPause") {
+        setSettingsData((prev) => ({
+          ...prev,
+          distractingSites: {
+            ...prev.distractingSites,
+            pauseBeforeOpening: nextValue,
+          },
+        }));
+      }
+    },
+    [],
+  );
+
+  const handleSaveSettingsData = useCallback((next: SettingsData) => {
+    setSettingsData(next);
+    setSettings((prev) => ({
+      ...prev,
+      attentionCheck: next.attentionCheck.useCamera,
+      fiveSecondPause: next.distractingSites.pauseBeforeOpening,
+      pauseOnDistractingSites: next.distractingSites.pauseBeforeOpening,
+    }));
+  }, []);
+
+  const dashboardData: DashboardData = useMemo(() => {
+    const completed = tasks.filter((t) => Boolean(t.done)).length;
+    const total = tasks.length;
+    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    return {
+      ...BASE_DASHBOARD_DATA,
+      user: activeUser,
+      taskProgress: {
+        ...BASE_DASHBOARD_DATA.taskProgress,
+        percent,
+      },
+      stats: {
+        inProgress: timerRunning ? 1 : 0,
+        completed,
+        upNext: Math.max(0, total - completed),
+      },
+      reminders: [
+        {
+          id: "r-1",
+          label: "On-device gaze check",
+          value: settings.attentionCheck ? "Active" : "Off",
+          state: settings.attentionCheck ? "active" : "idle",
+        },
+        {
+          id: "r-2",
+          label: "Distracting tab pause",
+          value: settings.fiveSecondPause ? "5s" : "Off",
+          state: settings.fiveSecondPause ? "active" : "idle",
+        },
+        {
+          id: "r-3",
+          label: "Brown noise",
+          value: settings.brownNoise ? "On" : "Off",
+          state: settings.brownNoise ? "active" : "idle",
+        },
+      ],
+      onDeviceNote: {
+        title: "On-device privacy",
+        subtitle: "Camera video is processed locally on your device.",
+      },
+    };
+  }, [tasks, timerRunning, settings, activeUser]);
+
+  if (isPopupView) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#050a0b] p-2">
+        <PopUp
+          user={activeUser}
+          tasks={tasks}
+          currentTask={popupTask}
+          noTaskLabel={popupNoTaskLabel}
+          settings={settings}
+          activeTaskId={popupTask?.id ?? null}
+          phase={timerPhase}
+          running={timerRunning}
+          remainingSeconds={popupRemainingSeconds}
+          totalSeconds={
+            popupTask
+              ? Math.max(
+                  1,
+                  Number(
+                    timerPhase === "break"
+                      ? popupTask.breakMinutes
+                      : popupTask.focusMinutes,
+                  ) || 25,
+                ) * 60
+              : activeMinutes * 60
+          }
+          nudgesAvoided={settings.nudgesAvoided}
+          onToggleRunning={handleToggleRunning}
+          onTakeBreak={handleTakeBreak}
+          onEndSession={handleResetTimer}
+          onToggleSetting={handleTogglePopupSetting}
+          onOpenDashboard={() => {
+            handleNavigate("home");
+            openFullTabView("home");
+          }}
+          onOpenSettings={() => {
+            handleNavigate("settings");
+            openFullTabView("settings");
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (activeNav === "todo") {
+    return (
+      <TodoList
+        user={activeUser}
+        tasks={tasks}
+        todayIso={getLocalTodayIso()}
+        activeNav={activeNav}
+        menuOpen={menuOpen}
+        onMenuToggle={setMenuOpen}
+        onNavigate={handleNavigate}
+        onCreateTask={(newTask) => {
+          const normalized: TodoTaskItem = {
+            ...newTask,
+            endTime:
+              newTask.endTime ||
+              computeEndTime(newTask.startTime, newTask.focusMinutes),
+          };
+          setTasks((prev) => [...prev, normalized]);
+        }}
+        onUpdateTask={(updatedTask) => {
+          const normalized: TodoTaskItem = {
+            ...updatedTask,
+            endTime:
+              updatedTask.endTime ||
+              computeEndTime(updatedTask.startTime, updatedTask.focusMinutes),
+          };
+          setTasks((prev) =>
+            prev.map((t) => (t.id === normalized.id ? normalized : t)),
+          );
+        }}
+        onToggleDone={(taskId) => {
+          setTasks((prev) =>
+            prev.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t)),
+          );
+        }}
+        onRemoveTask={(taskId) => {
+          setTasks((prev) => prev.filter((t) => t.id !== taskId));
+        }}
+        onStartTask={handleStartTaskSession}
+      />
+    );
+  }
+
+  if (activeNav === "timer") {
+    return (
+      <FocusTimer
+        user={activeUser}
+        tasks={tasks}
+        mode={timerMode}
+        phase={timerPhase}
+        selectedTaskId={activeTask?.id ?? ""}
+        customMinutes={customMinutes}
+        customBreakMinutes={customBreakMinutes}
+        remainingSeconds={remainingSeconds}
+        running={timerRunning}
+        locked={timerLocked}
+        statusNote={statusNote}
+        activeNav={activeNav}
+        menuOpen={menuOpen}
+        onMenuToggle={setMenuOpen}
+        onNavigate={handleNavigate}
+        onModeChange={(nextMode) => {
+          if (timerRunning || timerLocked) return;
+          const nextMins =
+            nextMode === "task"
+              ? Math.max(1, Number(activeTask?.focusMinutes) || 25)
+              : Math.max(1, Number(customMinutes) || 25);
+          const nextSecs = nextMins * 60;
+          const taskId = activeTask?.id ?? selectedTaskId;
+
+          setTimerMode(nextMode);
+          setTimerPhase("focus");
+          setRemainingSeconds(nextSecs);
+          setTargetEndTime(null);
+
+          broadcastTimerAction({
+            timerMode: nextMode,
+            timerPhase: "focus",
+            selectedTaskId: taskId,
+            customMinutes,
+            customBreakMinutes,
+            remainingSeconds: nextSecs,
+            timerLocked: false,
+            timerRunning: false,
+            targetEndTime: null,
+          });
+        }}
+        onSelectTask={handleSelectTask}
+        onCustomMinutesChange={(mins) => {
+          if (timerRunning || timerLocked) return;
+          const safe = Math.max(1, Math.floor(Number(mins) || 1));
+          const nextSecs =
+            timerMode === "free" && timerPhase === "focus"
+              ? safe * 60
+              : remainingSeconds;
+          const taskId = activeTask?.id ?? selectedTaskId;
+
+          setCustomMinutes(safe);
+          if (timerMode === "free" && timerPhase === "focus") {
+            setRemainingSeconds(safe * 60);
+            setTargetEndTime(null);
+          }
+
+          broadcastTimerAction({
+            timerMode,
+            timerPhase,
+            selectedTaskId: taskId,
+            customMinutes: safe,
+            customBreakMinutes,
+            remainingSeconds: nextSecs,
+            timerLocked: false,
+            timerRunning: false,
+            targetEndTime: null,
+          });
+        }}
+        onCustomBreakMinutesChange={(mins) => {
+          if (timerRunning || timerLocked) return;
+          const safe = Math.max(1, Math.floor(Number(mins) || 1));
+          const nextSecs =
+            timerMode === "free" && timerPhase === "break"
+              ? safe * 60
+              : remainingSeconds;
+          const taskId = activeTask?.id ?? selectedTaskId;
+
+          setCustomBreakMinutes(safe);
+          if (timerMode === "free" && timerPhase === "break") {
+            setRemainingSeconds(safe * 60);
+            setTargetEndTime(null);
+          }
+
+          broadcastTimerAction({
+            timerMode,
+            timerPhase,
+            selectedTaskId: taskId,
+            customMinutes,
+            customBreakMinutes: safe,
+            remainingSeconds: nextSecs,
+            timerLocked: false,
+            timerRunning: false,
+            targetEndTime: null,
+          });
+        }}
+        onToggleRunning={handleToggleRunning}
+        onTakeBreak={handleTakeBreak}
+        onReset={handleResetTimer}
+        onCompleteSession={handleCompleteSession}
+      />
+    );
+  }
+
+  if (activeNav === "settings") {
+    return (
+      <Settings
+        data={settingsData}
+        activeNav={activeNav}
+        menuOpen={menuOpen}
+        onMenuToggle={setMenuOpen}
+        onNavigate={handleNavigate}
+        onSave={handleSaveSettingsData}
+      />
+    );
+  }
 
   return (
-    <>
-      {signedOutBanner && (
-        <div className="fixed bottom-4 right-4 z-[999] flex items-center gap-3 rounded-2xl border border-accent/40 bg-[#0b1112]/95 px-3.5 py-2 text-[0.5938rem] text-zinc-100 shadow-xl backdrop-blur-xl">
-          <span>You have signed out.</span>
-          <button
-            type="button"
-            onClick={() => setSignedOutBanner(false)}
-            className="cursor-pointer font-semibold text-accent hover:underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {activeNav === "home" && (
-        <Dashboard
-          data={dashboardData}
-          todoTasks={tasks}
-          activeNav={activeNav}
-          menuOpen={menuOpen}
-          timerRunning={timerRunning}
-          timerLocked={timerLocked}
-          timerRemainingSeconds={remainingSeconds}
-          activeSessionTask={
-            lockedSessionTask ?? (timerMode === "task" ? activeTask : null)
-          }
-          onMenuToggle={setMenuOpen}
-          onNavigate={setActiveNav}
-          onSignOut={handleSignOut}
-          onStartFocus={handleStartFocusFromDashboard}
-          onResetTimer={handleResetTimer}
-        />
-      )}
-
-      {activeNav === "todo" && (
-        <TodoList
-          user={currentUser}
-          tasks={tasks}
-          activeNav={activeNav}
-          menuOpen={menuOpen}
-          onMenuToggle={setMenuOpen}
-          onNavigate={setActiveNav}
-          onSignOut={handleSignOut}
-          onCreateTask={handleCreateTask}
-          onUpdateTask={handleUpdateTask}
-          onToggleDone={handleToggleDone}
-          onRemoveTask={handleRemoveTask}
-          onStartTask={handleStartTaskInTimer}
-        />
-      )}
-
-      {activeNav === "timer" && (
-        <FocusTimer
-          user={currentUser}
-          tasks={tasks}
-          mode={timerMode}
-          phase={timerPhase}
-          selectedTaskId={activeTask?.id ?? ""}
-          customMinutes={customMinutes}
-          customBreakMinutes={customBreakMinutes}
-          remainingSeconds={remainingSeconds}
-          running={timerRunning}
-          locked={timerLocked}
-          statusNote={timerStatusNote}
-          activeNav={activeNav}
-          menuOpen={menuOpen}
-          onMenuToggle={setMenuOpen}
-          onNavigate={setActiveNav}
-          onSignOut={handleSignOut}
-          onModeChange={(nextMode) => {
-            if (timerRunning || timerLocked) return;
-            setTimerMode(nextMode);
-            setTimerPhase("focus");
-            setTimerStatusNote("");
-          }}
-          onSelectTask={(taskId) => {
-            if (timerRunning || timerLocked) return;
-            setSelectedTaskId(taskId);
-            setTimerPhase("focus");
-          }}
-          onCustomMinutesChange={(val) => {
-            if (timerRunning || timerLocked) return;
-            setCustomMinutes(val);
-          }}
-          onCustomBreakMinutesChange={(val) => {
-            if (timerRunning || timerLocked) return;
-            setCustomBreakMinutes(val);
-          }}
-          onToggleRunning={() => {
-            setTimerRunning((prev) => {
-              const nextRunning = !prev;
-              if (nextRunning) {
-                setTimerLocked(true);
-                if (timerMode === "task" && activeTask) {
-                  setLockedSessionTaskId(activeTask.id);
-                }
-              }
-              return nextRunning;
-            });
-          }}
-          onTakeBreak={handleTakeBreak}
-          onReset={handleResetTimer}
-          onCompleteSession={completeCurrentSession}
-        />
-      )}
-
-      {activeNav === "insights" && (
-        <Insights
-          user={currentUser}
-          data={INITIAL_INSIGHTS}
-          activeNav={activeNav}
-          menuOpen={menuOpen}
-          onMenuToggle={setMenuOpen}
-          onNavigate={setActiveNav}
-        />
-      )}
-
-      {activeNav === "settings" && (
-        <Settings
-          data={settings}
-          activeNav={activeNav}
-          menuOpen={menuOpen}
-          onMenuToggle={setMenuOpen}
-          onNavigate={setActiveNav}
-          onSave={setSettings}
-        />
-      )}
-    </>
+    <Dashboard
+      data={dashboardData}
+      todoTasks={tasks}
+      activeNav={activeNav}
+      menuOpen={menuOpen}
+      timerRunning={timerRunning}
+      timerLocked={timerLocked}
+      timerRemainingSeconds={remainingSeconds}
+      activeSessionTask={timerMode === "task" ? activeTask : null}
+      onMenuToggle={setMenuOpen}
+      onNavigate={handleNavigate}
+      onStartFocus={handleDashboardStartFocus}
+      onResetTimer={handleResetTimer}
+      onTaskAction={(taskId) => {
+        const candidate = tasks.find((t) => !t.done);
+        if (candidate) {
+          handleStartTaskSession(candidate);
+        } else {
+          handleNavigate("timer");
+        }
+        void taskId;
+      }}
+    />
   );
 }
