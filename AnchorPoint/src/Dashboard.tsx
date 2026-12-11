@@ -681,7 +681,7 @@ export default function Dashboard({
               </article>
             ))}
           </div>
-        </GlassCard>  
+        </GlassCard>
       </main>
     </AppShell>
   );
