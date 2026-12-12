@@ -7,6 +7,8 @@ export interface UseFocusTelemetryLoopOptions {
   cameraEnabled: boolean;
   distractingDomains: string[];
   intervalMs?: number;
+  minFocusScore?: number;
+  onPresence?: (present: boolean) => void;
   onSample: (sample: AiAnalysisSample) => void;
 }
 
@@ -53,6 +55,21 @@ export function useFocusTelemetryLoop(options: UseFocusTelemetryLoopOptions) {
     let video: HTMLVideoElement | null = null;
     let timerId: number | undefined;
     let cameraActive = false;
+    let faceTimerId: number | undefined;
+    let lastSeen = 0;
+
+    // Cek wajah tiap 1 detik; dianggap hilang setelah 3 detik tanpa wajah.
+    const checkFace = () => {
+      const live = stream?.getVideoTracks()[0]?.readyState === "live";
+      if (cameraActive && live && video) {
+        const now = performance.now();
+        if (analyzer.analyzeCameraFrame(video, now).faceDetected)
+          lastSeen = now;
+        latest.current.onPresence?.(lastSeen > 0 && now - lastSeen < 3000);
+      } else {
+        latest.current.onPresence?.(false);
+      }
+    };
 
     if (!analyzerRef.current) {
       analyzerRef.current = new LocalAttentionAnalyzer();
@@ -82,6 +99,7 @@ export function useFocusTelemetryLoop(options: UseFocusTelemetryLoopOptions) {
         cameraGazeScore,
         screenRelevance,
         cameraEnabled: cameraActive,
+        minFocusScore: latest.current.minFocusScore,
       });
 
       const ts = Date.now();
@@ -124,6 +142,7 @@ export function useFocusTelemetryLoop(options: UseFocusTelemetryLoopOptions) {
         }
       }
       if (cancelled) return;
+      faceTimerId = window.setInterval(checkFace, 1000);
       timerId = window.setInterval(() => void tick(), intervalMs);
     };
 
@@ -132,6 +151,8 @@ export function useFocusTelemetryLoop(options: UseFocusTelemetryLoopOptions) {
     return () => {
       cancelled = true;
       if (timerId !== undefined) window.clearInterval(timerId);
+      window.clearInterval(faceTimerId);
+      latest.current.onPresence?.(false);
       if (video) video.srcObject = null;
       stream?.getTracks().forEach((t) => t.stop());
     };

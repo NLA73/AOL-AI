@@ -7,7 +7,12 @@ import {
   SMOOTH_TRANSITION,
   type NavKey,
 } from "./Shell";
-import type { TodoFilterCategory, TodoTaskItem } from "./TodoList";
+import {
+  resolveCoverImage,
+  type TodoFilterCategory,
+  type TodoTaskItem,
+} from "./TodoList";
+import type { FocusHourPoint, InsightRange } from "./Insights";
 export type { NavKey };
 
 export type TagVariant = "deep" | "reading" | "quick" | "overdue";
@@ -37,6 +42,8 @@ export interface DashboardData {
     variant: TagVariant;
     action: string;
     active?: boolean;
+    cover?: string;
+    description?: string;
   }[];
   reminders: {
     id: string;
@@ -51,6 +58,7 @@ export interface DashboardData {
 export interface DashboardProps {
   data: DashboardData;
   todoTasks?: TodoTaskItem[];
+  peakHours?: Record<InsightRange, FocusHourPoint[]>;
   activeNav?: NavKey;
   menuOpen?: boolean;
   timerRunning?: boolean;
@@ -73,7 +81,7 @@ const fmtTime = (s: number) => {
 };
 
 const fmtNum = (n: number) =>
-  n.toLocaleString("id-ID", { maximumFractionDigits: 1 });
+  n.toLocaleString("en-US", { maximumFractionDigits: 1 });
 
 function parseHhMmToMinutes(hhmm: string): number {
   const parts = hhmm.split(":");
@@ -203,10 +211,10 @@ function FocusChart({
       <div className="grid min-h-40 flex-1 place-items-center rounded-xl border border-dashed border-white/10 bg-black/20 px-4 text-center">
         <div>
           <p className="text-[0.6562rem] font-semibold text-zinc-200">
-            Belum ada data fokus
+            No focus data yet
           </p>
           <p className="mt-1 text-[0.5312rem] text-muted">
-            Mulai sesi fokus, grafiknya muncul di sini.
+            Start a focus session to see your chart here.
           </p>
         </div>
       </div>
@@ -324,6 +332,7 @@ function FocusChart({
 export default function Dashboard({
   data,
   todoTasks,
+  peakHours,
   activeNav = "home",
   menuOpen,
   timerRunning,
@@ -415,7 +424,7 @@ export default function Dashboard({
 
   const sessionTitleLabel = useMemo(() => {
     if (!todoTasks) return data.session.title;
-    return displayedTask ? displayedTask.title : "Ga ada task di jam sekarang";
+    return displayedTask ? displayedTask.title : "No task scheduled right now";
   }, [todoTasks, displayedTask, data.session.title]);
 
   const [secondsLeft, setSecondsLeft] = useState(sessionInitialSeconds);
@@ -494,21 +503,30 @@ export default function Dashboard({
     };
   }, [todoTasks, data, currentDateIso, isSessionActiveOrLocked]);
 
+  const [queueRange, setQueueRange] = useState<InsightRange>("week");
+  // Peak focus hour pada rentang terpilih (dari Insights)
+  const peakHour = [...(peakHours?.[queueRange] ?? [])].sort(
+    (a, b) => b.minutes - a.minutes,
+  )[0]?.hour;
+
   // Antrian task: dari task sungguhan (hari ini → mendatang → terlewat), maksimal 3
   const queueTasks = useMemo<DashboardData["tasks"]>(() => {
     if (!todoTasks) return data.tasks;
-    const rank = (t: TodoTaskItem) =>
-      t.date === currentDateIso ? 0 : t.date > currentDateIso ? 1 : 2;
+    const nowMs = new Date(`${currentDateIso}T${currentTimeHhMm}`).getTime();
+    const distance = (t: TodoTaskItem) =>
+      Math.abs(new Date(`${t.date}T${t.startTime}`).getTime() - nowMs);
+    const maxDays = queueRange === "day" ? 0 : queueRange === "week" ? 7 : 30;
+    const limit =
+      new Date(`${currentDateIso}T23:59`).getTime() + maxDays * 86_400_000;
 
     return todoTasks
-      .filter((t) => !t.done)
-      .sort(
-        (a, b) =>
-          rank(a) - rank(b) ||
-          `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`),
+      .filter(
+        (t) =>
+          !t.done && new Date(`${t.date}T${t.startTime}`).getTime() <= limit,
       )
+      .sort((a, b) => distance(a) - distance(b))
       .slice(0, 3)
-      .map((t) => {
+      .map((t, index) => {
         const overdue = t.date < currentDateIso;
         const mins = Number(t.focusMinutes) || 25;
         const isCurrent = t.id === displayedTask?.id;
@@ -518,7 +536,10 @@ export default function Dashboard({
             t.date === currentDateIso
               ? t.startTime
               : `${t.date.slice(5)} · ${t.startTime}`,
-          title: t.title,
+          title:
+            peakHour && t.startTime.slice(0, 2) === peakHour.slice(0, 2)
+              ? `${t.title} ⚡`
+              : t.title,
           tag: overdue
             ? "Overdue"
             : mins >= 30
@@ -534,7 +555,10 @@ export default function Dashboard({
                 ? "reading"
                 : "quick") as TagVariant,
           action: isCurrent && activeSessionRunning ? "In Progress" : "Start",
-          active: isCurrent,
+          active:
+            displayedTask && activeSessionRunning ? isCurrent : index === 0,
+          cover: resolveCoverImage(t.coverImage),
+          description: t.description,
         };
       });
   }, [
@@ -543,6 +567,9 @@ export default function Dashboard({
     currentDateIso,
     displayedTask,
     activeSessionRunning,
+    currentTimeHhMm,
+    queueRange,
+    peakHour,
   ]);
 
   const openTodo = (filter: TodoFilterCategory) =>
@@ -592,21 +619,21 @@ export default function Dashboard({
                 n: computedStats.inProgressCount,
                 l: "In Progress",
                 c: "",
-                hint: "Buka Focus Timer",
+                hint: "Open Focus Timer",
                 go: () => onNavigate?.("timer"),
               },
               {
                 n: computedStats.completedCount,
                 l: "Completed",
                 c: "text-accent",
-                hint: "Lihat task di Done",
+                hint: "View Done tasks",
                 go: () => openTodo("done"),
               },
               {
                 n: computedStats.remainingCount,
                 l: "Remaining",
                 c: "",
-                hint: `Lihat task di ${REMAINING_LABEL[computedStats.remainingTarget]}`,
+                hint: `View ${REMAINING_LABEL[computedStats.remainingTarget]} tasks`,
                 go: () => openTodo(computedStats.remainingTarget),
               },
             ].map((s) => (
@@ -689,7 +716,7 @@ export default function Dashboard({
             }`}
           >
             {hasNoTaskNow
-              ? "Ga ada task di jam sekarang"
+              ? "No task scheduled right now"
               : activeSessionRunning
                 ? "In Progress"
                 : "▶ Start Focus Session"}
@@ -755,12 +782,34 @@ export default function Dashboard({
         >
           <Row>
             <b className="text-[0.6875rem] font-semibold">Smart Task Queue</b>
+            <div className="ml-auto mr-2 flex items-center gap-1">
+              {peakHour && (
+                <small className="mr-1 text-[0.5625rem] text-accent">
+                  ⚡ Peak focus hour {peakHour}
+                </small>
+              )}
+              {(["day", "week", "month"] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  aria-pressed={queueRange === r}
+                  onClick={() => setQueueRange(r)}
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-[0.5625rem] capitalize ${
+                    queueRange === r
+                      ? "bg-accent/20 text-accent"
+                      : "text-muted hover:text-accent"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => openTodo(computedStats.remainingTarget)}
               className={`cursor-pointer rounded-full px-2 py-0.5 text-[0.5625rem] text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent ${SMOOTH_TRANSITION}`}
             >
-              Lihat semua →
+              View all →
             </button>
           </Row>
 
@@ -768,10 +817,10 @@ export default function Dashboard({
             {queueTasks.length === 0 && (
               <div className="col-span-full grid place-items-center gap-2 rounded-xl border border-dashed border-white/10 bg-black/20 py-8 text-center">
                 <p className="text-[0.6562rem] font-semibold text-zinc-200">
-                  Belum ada task
+                  No tasks yet
                 </p>
                 <p className="text-[0.5312rem] text-muted">
-                  Tambahkan task di To-Do List, nanti antriannya muncul di sini.
+                  Add tasks in To-Do List to queue them here.
                 </p>
                 <button
                   type="button"
@@ -785,27 +834,32 @@ export default function Dashboard({
             {queueTasks.map((t) => (
               <article
                 key={t.id}
-                className={`group grid grid-rows-[auto_1fr_auto] gap-3 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${
+                className={`group grid grid-rows-[1fr_auto_auto_auto] gap-2 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${
                   t.active
                     ? "border-accent/50 shadow-[0_8px_22px_rgba(45,212,191,.1)]"
                     : "border-white/8 hover:border-accent/35"
                 }`}
               >
-                <Row>
-                  <small className="text-[0.5938rem] text-muted">
-                    {t.time}
-                  </small>
-                  <i
-                    className={`size-3 rounded-full border ${SMOOTH_TRANSITION} ${
-                      t.active
-                        ? "border-accent bg-accent/30 shadow-[0_0_8px_var(--color-accent)]"
-                        : "border-white/25 group-hover:border-accent/60"
-                    }`}
-                  />
-                </Row>
-                <b className="text-[0.6875rem] font-semibold text-zinc-100">
-                  {t.title}
-                </b>
+                {t.cover && (
+                  <div className="relative min-h-32 overflow-hidden rounded-lg">
+                    <img
+                      src={t.cover}
+                      alt=""
+                      className="absolute inset-0 size-full object-cover"
+                    />
+                  </div>
+                )}
+                <small className="text-[0.5938rem] text-muted">{t.time}</small>
+                <div>
+                  <b className="text-[0.6875rem] font-semibold text-zinc-100">
+                    {t.title}
+                  </b>
+                  {t.description && (
+                    <p className="mt-1 line-clamp-3 break-words text-[0.5938rem] leading-relaxed text-muted">
+                      {t.description}
+                    </p>
+                  )}
+                </div>
                 <Row>
                   <Pill variant={t.variant}>{t.tag}</Pill>
                   <button

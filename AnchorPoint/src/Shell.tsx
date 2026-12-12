@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import logo from "./assets/Logo&name.png";
 
@@ -156,18 +156,14 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function AppShell({
   title,
-  user,
   activeNav,
   menuOpen,
   onMenuToggle,
   onNavigate,
-  onSignOut,
   onDeviceNote,
   children,
 }: ShellProps) {
   const [innerOpen, setInnerOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const profileRef = useRef<HTMLDivElement | null>(null);
 
   const open = menuOpen ?? innerOpen;
 
@@ -194,20 +190,6 @@ export function AppShell({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, onMenuToggle]);
-
-  useEffect(() => {
-    if (!profileOpen) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (
-        profileRef.current &&
-        !profileRef.current.contains(e.target as Node)
-      ) {
-        setProfileOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", onDocClick);
-    return () => window.removeEventListener("mousedown", onDocClick);
-  }, [profileOpen]);
 
   return (
     <div className="relative flex min-h-screen flex-col bg-bg bg-[radial-gradient(900px_400px_at_50%_-10%,rgba(45,212,191,.10),transparent_60%),radial-gradient(40rem_30rem_at_8%_28%,rgba(45,212,191,.07),transparent_70%)] p-3.5 font-sans text-xs text-zinc-100">
@@ -237,7 +219,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={toggle}
-                  aria-label="Tutup menu"
+                  aria-label="Close menu"
                   className={`${ROUND_BTN} size-8`}
                 >
                   <Burger />
@@ -292,7 +274,7 @@ export function AppShell({
                 type="button"
                 onClick={toggle}
                 title="Toggle menu (Tab)"
-                aria-label="Buka menu"
+                aria-label="Open menu"
                 aria-expanded={open}
                 className={`${ROUND_BTN} size-10 shrink-0`}
               >
@@ -306,48 +288,6 @@ export function AppShell({
               <h1 className="flex flex-1 items-center gap-2 text-[0.8125rem] font-semibold">
                 <Dot /> {title}
               </h1>
-
-              <div ref={profileRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setProfileOpen((prev) => !prev)}
-                  aria-expanded={profileOpen}
-                  aria-haspopup="menu"
-                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border border-white/8 bg-white/6 py-0.5 pl-0.5 pr-2.5 text-[0.625rem] text-zinc-100 hover:border-accent/40 hover:bg-white/10 ${SMOOTH_TRANSITION}`}
-                >
-                  <b className="grid size-4.5 place-items-center rounded-full bg-yellow-300 text-[0.5625rem] text-zinc-900">
-                    {user.initial}
-                  </b>
-                  <span>{user.name}</span>
-                  <span className="text-[0.5rem] text-muted">▾</span>
-                </button>
-
-                {profileOpen && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 top-full z-50 mt-1.5 w-40 rounded-2xl border border-white/12 bg-[#0b1112]/98 p-1.5 shadow-[0_16px_40px_rgba(0,0,0,.65)] backdrop-blur-xl"
-                  >
-                    <div className="border-b border-white/8 px-2.5 py-1.5">
-                      <p className="truncate text-[0.625rem] font-semibold text-zinc-100">
-                        {user.name}
-                      </p>
-                      <p className="text-[0.5rem] text-muted">Signed in</p>
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setProfileOpen(false);
-                        onSignOut?.();
-                      }}
-                      className={`mt-1 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-[0.5938rem] font-semibold text-rose-300 hover:bg-rose-500/15 hover:text-rose-200 ${SMOOTH_TRANSITION}`}
-                    >
-                      <span>Sign out</span>
-                      <span>↪</span>
-                    </button>
-                  </div>
-                )}
-              </div>
             </header>
           </div>
 

@@ -16,6 +16,8 @@ export interface SettingsData {
   focusLength: FocusLength;
   breakLength: BreakLength;
   suggestRestAfterLongSessions: boolean;
+  /** Minutes of focus without a break before a rest is suggested. */
+  restAfterMinutes: number;
   attentionCheck: {
     useCamera: boolean;
     sensitivity: AttentionSensitivity;
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   focusLength: 25,
   breakLength: 5,
   suggestRestAfterLongSessions: true,
+  restAfterMinutes: 50,
   attentionCheck: {
     useCamera: true,
     sensitivity: "balanced",
@@ -232,33 +235,6 @@ export default function Settings({
 
   const isDirty = JSON.stringify(draft) !== JSON.stringify(data);
 
-  const handleNameChange = (nextName: string) => {
-    setDraft((prev) => {
-      const prevAutoInitial = deriveInitial(prev.user.name, "");
-      const shouldAutoUpdateInitial =
-        !prev.user.initial.trim() ||
-        prev.user.initial.trim().toUpperCase() === prevAutoInitial;
-
-      return {
-        ...prev,
-        user: {
-          name: nextName,
-          initial: shouldAutoUpdateInitial
-            ? deriveInitial(nextName, "")
-            : prev.user.initial,
-        },
-      };
-    });
-  };
-
-  const handleInitialChange = (raw: string) => {
-    const clean = raw.toUpperCase().slice(0, 2);
-    setDraft((prev) => ({
-      ...prev,
-      user: { ...prev.user, initial: clean },
-    }));
-  };
-
   const handleAddSite = () => {
     const clean = normalizeDomain(siteInput);
     if (!clean || !clean.includes(".")) return;
@@ -351,33 +327,6 @@ export default function Settings({
 
       <main className="grid flex-1 grid-cols-1 gap-2.5 lg:grid-cols-2">
         <div className="flex flex-col gap-2.5">
-          {/* User Profile compact */}
-          <GlassCard className="flex flex-col gap-2 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <SectionHeader
-                title="User profile"
-                subtitle="Name and badge initial across views"
-              />
-              <div className="flex items-center gap-1.5">
-                <input
-                  aria-label="Display name"
-                  value={draft.user.name}
-                  onChange={(e) => handleNameChange(e.target.value)}
-                  placeholder="Name"
-                  className="w-28 rounded-full border border-white/10 bg-black/35 px-2.5 py-1 text-[0.5625rem] text-zinc-100 focus-visible:outline-2 focus-visible:outline-accent"
-                />
-                <input
-                  aria-label="Initial"
-                  value={draft.user.initial}
-                  onChange={(e) => handleInitialChange(e.target.value)}
-                  maxLength={2}
-                  placeholder="M"
-                  className="w-10 rounded-full border border-white/10 bg-black/35 px-2 py-1 text-center text-[0.5625rem] font-semibold uppercase text-zinc-100 focus-visible:outline-2 focus-visible:outline-accent"
-                />
-              </div>
-            </div>
-          </GlassCard>
-
           {/* Focus Timer */}
           <GlassCard className="flex flex-col gap-2.5 p-3">
             <SectionHeader
@@ -436,6 +385,35 @@ export default function Settings({
                 }
               />
             </div>
+
+            {draft.suggestRestAfterLongSessions && (
+              <label className="flex items-center justify-between gap-2 text-[0.5938rem] text-zinc-200">
+                Suggest a rest after
+                <span className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={draft.restAfterMinutes || ""}
+                    onChange={(e) => {
+                      const v = Math.min(
+                        240,
+                        Math.max(0, Math.floor(Number(e.target.value))),
+                      );
+                      setDraft((p) => ({ ...p, restAfterMinutes: v }));
+                    }}
+                    onBlur={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        restAfterMinutes: p.restAfterMinutes || 50,
+                      }))
+                    }
+                    className="w-16 rounded-full border border-white/10 bg-black/35 px-2.5 py-1 text-center text-[0.5938rem] font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent"
+                  />
+                  <small className="text-muted">min of focus</small>
+                </span>
+              </label>
+            )}
           </GlassCard>
 
           {/* Distracting Sites */}
@@ -479,7 +457,7 @@ export default function Settings({
                   <button
                     type="button"
                     onClick={() => handleRemoveSite(site)}
-                    aria-label={`Hapus ${site}`}
+                    aria-label={`Remove ${site}`}
                     className={`${ROUND_BTN} size-3.5 text-[0.5rem] text-muted hover:text-zinc-100`}
                   >
                     ×

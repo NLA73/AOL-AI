@@ -16,6 +16,11 @@ import {
 import NudgeWindow, { isNudgeWindow } from "./nudge/nudgeWindow";
 import { hideNudge, showNudge } from "./nudge/overlay";
 import {
+  playChime,
+  showBrowserNotification,
+  unlockAlerts,
+} from "./nudge/alert";
+import {
   NUDGE_KEYS,
   type NudgeAction,
   type NudgeActionMessage,
@@ -23,7 +28,7 @@ import {
 } from "./nudge/types";
 import Dashboard, { type DashboardData } from "./Dashboard";
 import FocusTimer, { type SessionPhase, type TimerMode } from "./FocusTimer";
-import Insights, { type InsightsData } from "./Insights";
+import Insights, { type InsightRange, type InsightsData } from "./Insights";
 import PopUp, { type PopupSettingsLike } from "./Pop-Up";
 import Settings, {
   DEFAULT_SETTINGS as DEFAULT_SETTINGS_DATA,
@@ -396,7 +401,7 @@ function detectPopupViewport(): boolean {
   return window.innerWidth > 0 && window.innerWidth <= 420;
 }
 
-function openFullTabView(hashView: "home" | "settings") {
+function openFullTabView(hashView: "home" | "settings" | "timer") {
   if (typeof window === "undefined") return;
   const baseUrl =
     typeof chrome !== "undefined" && chrome.runtime?.getURL
@@ -405,8 +410,16 @@ function openFullTabView(hashView: "home" | "settings") {
   const targetUrl = `${baseUrl}?full=1#${hashView}`;
 
   if (typeof chrome !== "undefined" && chrome.tabs?.create) {
-    chrome.tabs.create({ url: targetUrl });
-    window.close?.();
+    // Reuse an open AnchorPoint tab so only one tab runs the camera.
+    chrome.tabs.query({ url: `${baseUrl}*` }, (tabs) => {
+      const existing = tabs.find((t) => !t.url?.includes("nudge=1"));
+      const done = () => window.close();
+      if (existing?.id != null) {
+        chrome.tabs.update(existing.id, { active: true }, done);
+      } else {
+        chrome.tabs.create({ url: targetUrl }, done);
+      }
+    });
     return;
   }
 
@@ -494,8 +507,29 @@ function MainApp() {
     ];
   }, [settingsData.distractingSites]);
 
+  const [facePresent, setFacePresent] = useState(false);
+  const [insightRange, setInsightRange] = useState<InsightRange>("week");
+  const sensitivity = settingsData.attentionCheck.sensitivity;
+  // Relaxed = butuh lebih lama & lebih parah; Sensitive = sebaliknya.
+  const driftFactor =
+    sensitivity === "relaxed" ? 1.5 : sensitivity === "sensitive" ? 0.5 : 1;
+  const driftAfterSec = clampDriftAfterSec(
+    clampDriftAfterSec(settingsData.reminders?.remindAfterSec) * driftFactor,
+  );
+  // Timer fokus ditahan selama kamera mati / wajah tidak terlihat.
+  const waitingFace =
+    !isPopupView && timerRunning && timerPhase === "focus" && !facePresent;
+
+  useEffect(() => {
+    window.addEventListener("pointerdown", unlockAlerts);
+    return () => window.removeEventListener("pointerdown", unlockAlerts);
+  }, []);
+
   useFocusTelemetryLoop({
-    enabled: timerRunning && timerPhase === "focus",
+    enabled: !isPopupView && timerRunning && timerPhase === "focus",
+    minFocusScore:
+      sensitivity === "relaxed" ? 45 : sensitivity === "sensitive" ? 75 : 60,
+    onPresence: setFacePresent,
     cameraEnabled: settings.attentionCheck,
     distractingDomains,
     intervalMs: 5000,
@@ -993,7 +1027,7 @@ function MainApp() {
   }, [applyExternalTimerSnapshot]);
 
   useEffect(() => {
-    if (!timerRunning || !targetEndTime) return;
+    if (!timerRunning || !targetEndTime || waitingFace) return;
 
     const tick = () => {
       const left = Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000));
@@ -1007,7 +1041,39 @@ function MainApp() {
     tick();
     const intervalId = window.setInterval(tick, 250);
     return () => window.clearInterval(intervalId);
-  }, [timerRunning, targetEndTime]);
+  }, [timerRunning, targetEndTime, waitingFace]);
+
+  // Selama ditahan, geser waktu selesai supaya sisa waktu tidak berkurang.
+  useEffect(() => {
+    if (!waitingFace) return;
+    const hold = () => {
+      const endAt = Date.now() + remainingSeconds * 1000;
+      setTargetEndTime(endAt);
+      broadcastTimerAction({
+        timerMode,
+        timerPhase,
+        selectedTaskId,
+        customMinutes,
+        customBreakMinutes,
+        remainingSeconds,
+        timerLocked: true,
+        timerRunning: true,
+        targetEndTime: endAt,
+      });
+    };
+    hold();
+    const id = window.setInterval(hold, 500);
+    return () => window.clearInterval(id);
+  }, [
+    waitingFace,
+    remainingSeconds,
+    timerMode,
+    timerPhase,
+    selectedTaskId,
+    customMinutes,
+    customBreakMinutes,
+    broadcastTimerAction,
+  ]);
 
   const handleSelectTask = useCallback(
     (taskId: string) => {
@@ -1058,7 +1124,7 @@ function MainApp() {
       setTargetEndTime(endAt);
       setTimerRunning(true);
       setTimerLocked(true);
-      setStatusNote(`Fokus dimulai: ${task.title}`);
+      setStatusNote(`Focus started: ${task.title}`);
       handleNavigate("timer");
 
       broadcastTimerAction({
@@ -1095,7 +1161,7 @@ function MainApp() {
           setTargetEndTime(endAt);
           setTimerRunning(true);
           setTimerLocked(true);
-          setStatusNote(`Fokus dimulai: ${matched.title}`);
+          setStatusNote(`Focus started: ${matched.title}`);
 
           broadcastTimerAction({
             timerMode: "task",
@@ -1122,7 +1188,7 @@ function MainApp() {
       setTargetEndTime(endAt);
       setTimerRunning(true);
       setTimerLocked(true);
-      setStatusNote("Free focus session dimulai.");
+      setStatusNote("Free focus session started.");
 
       broadcastTimerAction({
         timerMode: "free",
@@ -1243,7 +1309,7 @@ function MainApp() {
     setTargetEndTime(endAt);
     setTimerRunning(true);
     setTimerLocked(true);
-    setStatusNote(`Break dimulai (${breakMins}m).`);
+    setStatusNote(`Break started (${breakMins}m).`);
 
     broadcastTimerAction({
       timerMode: modeForBreak,
@@ -1279,7 +1345,7 @@ function MainApp() {
     setTargetEndTime(null);
     setTimerPhase("focus");
     setRemainingSeconds(secs);
-    setStatusNote("Timer di-reset.");
+    setStatusNote("Timer reset.");
 
     broadcastTimerAction({
       timerMode,
@@ -1316,14 +1382,14 @@ function MainApp() {
     setRemainingSeconds(nextSecs);
 
     if (timerPhase === "break") {
-      setStatusNote("Break selesai. Siap lanjut fokus.");
+      setStatusNote("Break over. Ready to focus again.");
     } else if (timerMode === "task" && activeTask) {
       setTasks((prev) =>
         prev.map((t) => (t.id === activeTask.id ? { ...t, done: true } : t)),
       );
-      setStatusNote(`Task "${activeTask.title}" selesai!`);
+      setStatusNote(`Task "${activeTask.title}" completed!`);
     } else {
-      setStatusNote("Sesi fokus selesai.");
+      setStatusNote("Focus session complete.");
     }
 
     broadcastTimerAction({
@@ -1362,10 +1428,10 @@ function MainApp() {
   const openNudgeWindow = useCallback((payload: NudgePayload) => {
     const size =
       payload.level === 1
-        ? { w: 540, h: 160 }
+        ? { w: 540, h: 180 }
         : payload.level === 2
-          ? { w: 470, h: 260 }
-          : { w: 540, h: 420 };
+          ? { w: 470, h: 300 }
+          : { w: 540, h: 460 };
     const sc = window.screen as Screen & {
       availLeft?: number;
       availTop?: number;
@@ -1399,6 +1465,12 @@ function MainApp() {
   const publishNudge = useCallback(
     (payload: NudgePayload | null) => {
       activeNudgeRef.current = payload;
+      if (payload) {
+        if (settingsData.reminders.softChime) playChime(payload.level);
+        if (payload.kind === "camera") {
+          showBrowserNotification(payload.title, payload.body);
+        }
+      }
 
       // Extension: a small always-on-top popup window, whatever tab you're on.
       if (
@@ -1430,7 +1502,7 @@ function MainApp() {
         hideNudge();
       }
     },
-    [closeNudgeWindow, openNudgeWindow],
+    [closeNudgeWindow, openNudgeWindow, settingsData.reminders.softChime],
   );
 
   const pauseTimerForNudge = (left: number) => {
@@ -1461,14 +1533,19 @@ function MainApp() {
     const { state, nudge } = evaluateNudge(nudgeEngine.current, sample, {
       taskTitle: timerMode === "task" ? activeTask?.title : undefined,
       remainingSeconds: liveRemaining,
-      driftAfterSec: clampDriftAfterSec(settingsData.reminders?.remindAfterSec),
+      driftAfterSec,
     });
     nudgeEngine.current = state;
 
     if (!nudge) {
       // Back on track → quietly dismiss a soft / gentle nudge still on screen.
       const shown = activeNudgeRef.current;
-      if (sample.state === "focused" && shown && shown.level < 3) {
+      if (
+        sample.state === "focused" &&
+        shown &&
+        !shown.kind &&
+        shown.level < 3
+      ) {
         publishNudge(null);
       }
       return;
@@ -1497,9 +1574,7 @@ function MainApp() {
         {
           taskTitle: timerMode === "task" ? activeTask?.title : undefined,
           remainingSeconds: liveRemaining,
-          driftAfterSec: clampDriftAfterSec(
-            settingsData.reminders?.remindAfterSec,
-          ),
+          driftAfterSec,
         },
       );
       nudgeEngine.current = state;
@@ -1549,6 +1624,94 @@ function MainApp() {
     }
     publishNudge(null);
   };
+
+  // Camera can't see a face → pause the timer and tell the user.
+  const hadFaceRef = useRef(false);
+  const cameraPauseRef = useRef<() => void>(() => {});
+  cameraPauseRef.current = () => {
+    pauseTimerForNudge(remainingSeconds);
+    setStatusNote("Timer paused: the camera can't detect your face.");
+    publishNudge({
+      id: `camera-${Date.now()}`,
+      kind: "camera",
+      level: 2,
+      title: "Camera can't detect your face",
+      body: settings.attentionCheck
+        ? "Timer paused. It can't run until your face is visible."
+        : "Timer paused. Turn on Attention check to run the timer.",
+      remainingLabel: "",
+      driftCount: 0,
+      maxDrifts: 3,
+      createdAt: Date.now(),
+    });
+  };
+
+  useEffect(() => {
+    if (!timerRunning || timerPhase !== "focus") {
+      hadFaceRef.current = false;
+      return;
+    }
+    if (facePresent) {
+      hadFaceRef.current = true;
+      if (activeNudgeRef.current?.kind === "camera") publishNudge(null);
+      return;
+    }
+    if (isPopupView) return;
+    // 8s to start the camera; once a face was seen, pause right away.
+    const id = window.setTimeout(
+      () => cameraPauseRef.current(),
+      hadFaceRef.current || !settings.attentionCheck ? 300 : 8000,
+    );
+    return () => window.clearTimeout(id);
+  }, [
+    timerRunning,
+    timerPhase,
+    facePresent,
+    isPopupView,
+    settings.attentionCheck,
+    publishNudge,
+  ]);
+
+  // Suggest a rest after 50 minutes of focus without a break.
+  const focusedSecRef = useRef(0);
+  const lastFocusAtRef = useRef(0);
+  const restTickRef = useRef<() => void>(() => {});
+  restTickRef.current = () => {
+    const now = Date.now();
+    // 10+ minutes away from focusing already counts as a rest.
+    if (now - lastFocusAtRef.current > 10 * 60_000) focusedSecRef.current = 0;
+    lastFocusAtRef.current = now;
+    focusedSecRef.current += 1;
+    const restAfterMin = settingsData.restAfterMinutes || 50;
+    if (focusedSecRef.current < restAfterMin * 60) return;
+    focusedSecRef.current = 0;
+    if (!settingsData.suggestRestAfterLongSessions) return;
+    publishNudge({
+      id: `rest-${now}`,
+      kind: "rest",
+      level: 2,
+      title: "Time for a short rest?",
+      body: `You've focused for ${restAfterMin} minutes without a break.`,
+      remainingLabel: "",
+      driftCount: 0,
+      maxDrifts: 3,
+      createdAt: now,
+    });
+  };
+
+  useEffect(() => {
+    if (timerPhase === "break") focusedSecRef.current = 0;
+    if (
+      isPopupView ||
+      !timerRunning ||
+      timerPhase !== "focus" ||
+      !facePresent
+    ) {
+      return;
+    }
+    const id = window.setInterval(() => restTickRef.current(), 1000);
+    return () => window.clearInterval(id);
+  }, [isPopupView, timerRunning, timerPhase, facePresent]);
 
   // Not running / not in a focus phase → forget the current streak.
   useEffect(() => {
@@ -1612,8 +1775,8 @@ function MainApp() {
   );
 
   const insightsData: InsightsData = useMemo(
-    () => buildInsightsFromSamples(aiSamples, "week"),
-    [aiSamples],
+    () => buildInsightsFromSamples(aiSamples, insightRange),
+    [aiSamples, insightRange],
   );
 
   const dashboardData: DashboardData = useMemo(() => {
@@ -1692,7 +1855,14 @@ function MainApp() {
               : activeMinutes * 60
           }
           nudgesAvoided={settings.nudgesAvoided}
-          onToggleRunning={handleToggleRunning}
+          onToggleRunning={() => {
+            handleToggleRunning();
+            // The camera check runs in the dashboard tab, so open it on start.
+            if (!timerRunning && timerPhase === "focus") {
+              handleNavigate("timer");
+              openFullTabView("timer");
+            }
+          }}
           onTakeBreak={handleTakeBreak}
           onEndSession={handleResetTimer}
           onToggleSetting={handleTogglePopupSetting}
@@ -1767,7 +1937,13 @@ function MainApp() {
         remainingSeconds={remainingSeconds}
         running={timerRunning}
         locked={timerLocked}
-        statusNote={statusNote}
+        statusNote={
+          !waitingFace
+            ? statusNote
+            : settings.attentionCheck
+              ? "Timer on hold: no face detected or camera is off."
+              : "Timer on hold: turn on Attention check (camera) in Settings."
+        }
         activeNav={activeNav}
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
@@ -1879,6 +2055,7 @@ function MainApp() {
       <Insights
         user={activeUser}
         data={insightsData}
+        onRangeChange={setInsightRange}
         activeNav={activeNav}
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
@@ -1892,6 +2069,11 @@ function MainApp() {
     <Dashboard
       data={dashboardData}
       todoTasks={tasks}
+      peakHours={{
+        day: buildInsightsFromSamples(aiSamples, "day").seriesByRange.day,
+        week: buildInsightsFromSamples(aiSamples, "week").seriesByRange.week,
+        month: buildInsightsFromSamples(aiSamples, "month").seriesByRange.month,
+      }}
       activeNav={activeNav}
       menuOpen={menuOpen}
       timerRunning={timerRunning}

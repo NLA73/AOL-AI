@@ -13,6 +13,9 @@ export type NudgeAction =
 export interface NudgePayload {
   id: string;
   level: NudgeLevel;
+  /** "camera" = timer paused because no face is visible */
+  /** "rest" = suggestion after a long stretch of focus */
+  kind?: "camera" | "rest";
   title: string;
   body: string;
   /** mm:ss left in the session at the moment the nudge fired */

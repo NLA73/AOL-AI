@@ -21,6 +21,7 @@ export interface TodoTaskItem {
   focusMinutes: number;
   breakMinutes: number;
   notifyWhenDistracted: boolean;
+  description?: string;
   done?: boolean;
   coverImage?: string;
 }
@@ -283,6 +284,7 @@ function TaskEditorModal({
 }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [date, setDate] = useState(defaultDate);
   const [startTime, setStartTime] = useState("11:00");
   const [endTime, setEndTime] = useState("11:25");
@@ -299,6 +301,7 @@ function TaskEditorModal({
     if (editingTask) {
       const safeFocus = Math.max(1, Number(editingTask.focusMinutes) || 1);
       setTitle(editingTask.title);
+      setDescription(editingTask.description ?? "");
       setDate(editingTask.date);
       setStartTime(editingTask.startTime);
       setFocusMinutes(safeFocus);
@@ -311,8 +314,12 @@ function TaskEditorModal({
       setSelectedCover(editingTask.coverImage ?? "");
     } else {
       const initialFocus = 25;
-      const initialStart = "11:00";
+      const nowDate = new Date();
+      const initialStart = minutesToTime(
+        nowDate.getHours() * 60 + nowDate.getMinutes(),
+      );
       setTitle("");
+      setDescription("");
       setDate(defaultDate);
       setStartTime(initialStart);
       setFocusMinutes(initialFocus);
@@ -354,7 +361,7 @@ function TaskEditorModal({
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg("Ukuran gambar maksimal 5MB.");
+      setErrorMsg("Image must be 5MB or smaller.");
       return;
     }
     const reader = new FileReader();
@@ -370,24 +377,24 @@ function TaskEditorModal({
   const handleSave = () => {
     const cleanTitle = title.trim();
     if (!cleanTitle) {
-      setErrorMsg("Nama task wajib diisi.");
+      setErrorMsg("Task name is required.");
       return;
     }
 
     const sMin = timeToMinutes(startTime);
     if (sMin < 0) {
-      setErrorMsg("Jam mulai wajib diisi.");
+      setErrorMsg("Start time is required.");
       return;
     }
 
     const eMin = timeToMinutes(endTime);
     if (eMin < 0) {
-      setErrorMsg("Jam selesai wajib diisi.");
+      setErrorMsg("End time is required.");
       return;
     }
 
     if (eMin <= sMin) {
-      setErrorMsg("End time harus lebih besar dari Start time.");
+      setErrorMsg("End time must be later than start time.");
       return;
     }
 
@@ -404,7 +411,7 @@ function TaskEditorModal({
     });
     if (conflict) {
       setErrorMsg(
-        `Jam bentrok dengan "${conflict.title}" (${conflict.startTime}–${conflict.endTime}) di tanggal ${conflict.date}.`,
+        `Time conflicts with "${conflict.title}" (${conflict.startTime}–${conflict.endTime}) on ${conflict.date}.`,
       );
       return;
     }
@@ -412,6 +419,7 @@ function TaskEditorModal({
     const payload: TodoTaskItem = {
       id: editingTask?.id ?? `task-${Date.now()}`,
       title: cleanTitle,
+      description: description.trim(),
       date,
       startTime,
       endTime,
@@ -557,6 +565,24 @@ function TaskEditorModal({
             onKeyDown={(e) => e.key === "Enter" && handleSave()}
             placeholder="e.g. Draft Literature Review Intro"
             className="w-full rounded-xl border border-white/10 bg-black/35 px-2.5 py-1.5 text-[0.5938rem] text-zinc-100 placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="task-desc-input"
+            className="mb-1 block text-[0.5625rem] font-semibold text-zinc-200"
+          >
+            Description (optional)
+          </label>
+          <textarea
+            id="task-desc-input"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={2}
+            maxLength={160}
+            placeholder="e.g. Summarize 3 papers and write the opening paragraph"
+            className="w-full resize-none rounded-xl border border-white/10 bg-black/35 px-2.5 py-1.5 text-[0.5938rem] text-zinc-100 placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
           />
         </div>
 

@@ -94,6 +94,7 @@ export class LocalAttentionAnalyzer {
     cameraGazeScore: number;
     screenRelevance: number;
     cameraEnabled: boolean;
+    minFocusScore?: number;
   }): { focusScore: number; state: AttentionState } {
     if (params.cameraEnabled && !params.faceDetected) {
       return { focusScore: 10, state: "away" };
@@ -106,7 +107,7 @@ export class LocalAttentionAnalyzer {
     if (params.screenRelevance <= 20) {
       return { focusScore, state: "distracted" };
     }
-    if (focusScore < 60) {
+    if (focusScore < (params.minFocusScore ?? 60)) {
       return { focusScore, state: "zoning_out" };
     }
     return { focusScore, state: "focused" };

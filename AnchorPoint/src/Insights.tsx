@@ -293,7 +293,7 @@ function FocusCurveChart({ series }: { series: FocusHourPoint[] }) {
   if (!series.length) {
     return (
       <div className="my-1 rounded-xl border border-white/8 bg-black/25 py-4 text-center text-[0.5625rem] text-muted">
-        Belum ada data analisis fokus untuk rentang ini.
+        No focus analysis data for this range yet.
       </div>
     );
   }
@@ -557,11 +557,11 @@ export default function Insights({
               {data.distractions.length === 0 && (
                 <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
                   <p className="text-[0.5625rem] font-semibold text-zinc-200">
-                    Belum ada gangguan tercatat
+                    No distractions recorded yet
                   </p>
                   <p className="mt-0.5 text-[0.5rem] text-muted">
-                    Setelah beberapa sesi fokus, hal yang menarik perhatianmu
-                    muncul di sini.
+                    After a few focus sessions, what pulls your attention will
+                    show up here.
                   </p>
                 </div>
               )}
@@ -633,11 +633,11 @@ export default function Insights({
               {data.suggestions.length === 0 && (
                 <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
                   <p className="text-[0.5625rem] font-semibold text-zinc-200">
-                    Belum cukup data untuk saran
+                    Not enough data for suggestions yet
                   </p>
                   <p className="mt-0.5 text-[0.5rem] text-muted">
-                    Selesaikan beberapa sesi fokus dulu, nanti saran muncul di
-                    sini.
+                    Finish a few focus sessions and suggestions will show up
+                    here.
                   </p>
                 </div>
               )}

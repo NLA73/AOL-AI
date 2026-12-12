@@ -186,12 +186,12 @@ export default function FocusTimer({
               </h2>
               <p className="text-[0.5625rem] text-muted">
                 {phase === "break"
-                  ? "Break sementara berjalan — tombol Take a Break dikunci sampai break habis atau di-Reset."
+                  ? "Break in progress — Take a Break is locked until the break ends or is reset."
                   : isControlsLocked
-                    ? "Timer sudah dijalankan — pengaturan dikunci sampai di-Reset."
+                    ? "Timer is running — settings are locked until reset."
                     : mode === "free"
-                      ? "Free timer: atur durasi bebas, tidak memengaruhi persenan Task Progress."
-                      : "Do task: selesaikan task dari To-Do List untuk memperbarui persenan Task Progress."}
+                      ? "Free timer: set any duration. It doesn't affect Task Progress."
+                      : "Do task: complete tasks from To-Do List to update Task Progress."}
               </p>
             </div>
 
@@ -309,8 +309,8 @@ export default function FocusTimer({
               </div>
               {selectableTasks.length === 0 ? (
                 <p className="text-[0.5938rem] text-muted">
-                  Semua task di To-Do List sudah Done. Tambah task baru di menu
-                  To-Do List.
+                  All tasks in To-Do List are done. Add a new task in To-Do
+                  List.
                 </p>
               ) : (
                 <>

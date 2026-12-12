@@ -151,6 +151,42 @@ export function hideNudge() {
 }
 
 function renderNudge(p: NudgePayload): string {
+  if (p.kind === "rest") {
+    return `
+      <div class="card gentle">
+        <div class="row" style="align-items:flex-start">
+          <div class="ico">${ICON.coffee}</div>
+          <div class="grow">
+            <div class="title">${esc(p.title)}</div>
+            <div class="sub">${esc(p.body)}</div>
+          </div>
+          <button class="x" data-a="dismiss" aria-label="Close">${ICON.x}</button>
+        </div>
+        <div class="two">
+          <button class="btn teal" data-a="break">${ICON.coffee} Take 5m break</button>
+          <button class="btn" data-a="dismiss">Keep going</button>
+        </div>
+      </div>`;
+  }
+
+  if (p.kind === "camera") {
+    return `
+      <div class="card gentle">
+        <div class="row" style="align-items:flex-start">
+          <div class="ico amber">${ICON.warn}</div>
+          <div class="grow">
+            <div class="title">${esc(p.title)}</div>
+            <div class="sub">${esc(p.body)}</div>
+          </div>
+          <button class="x" data-a="dismiss" aria-label="Close">${ICON.x}</button>
+        </div>
+        <div class="two">
+          <button class="btn teal" data-a="resume">${ICON.play} Try again</button>
+          <button class="btn" data-a="end">${ICON.stop} End session</button>
+        </div>
+      </div>`;
+  }
+
   if (p.level === 1) {
     return `
       <div class="card soft">
