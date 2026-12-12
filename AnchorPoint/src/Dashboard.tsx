@@ -7,10 +7,10 @@ import {
   SMOOTH_TRANSITION,
   type NavKey,
 } from "./Shell";
-import type { TodoTaskItem } from "./TodoList";
+import type { TodoFilterCategory, TodoTaskItem } from "./TodoList";
 export type { NavKey };
 
-export type TagVariant = "deep" | "reading" | "quick";
+export type TagVariant = "deep" | "reading" | "quick" | "overdue";
 
 export interface DashboardData {
   user: { name: string; initial: string };
@@ -63,6 +63,8 @@ export interface DashboardProps {
   onStartFocus?: (taskId?: string | null) => void;
   onResetTimer?: () => void;
   onTaskAction?: (taskId: string) => void;
+  /** Dipanggil saat angka Completed / Remaining ditekan → buka To-Do List di tab tertentu */
+  onOpenTodo?: (filter: TodoFilterCategory) => void;
 }
 
 const fmtTime = (s: number) => {
@@ -132,10 +134,18 @@ export function buildFocusSeriesFromTasks(
     }));
 }
 
+const REMAINING_LABEL: Record<TodoFilterCategory, string> = {
+  today: "Today",
+  upcoming: "Upcoming",
+  overdue: "Overdue",
+  done: "Done",
+};
+
 const PILL: Record<TagVariant | "plain", string> = {
   deep: "bg-accent/18 text-accent border border-accent/25",
   reading: "bg-white/8 text-zinc-300 border border-white/8",
   quick: "bg-white/8 text-zinc-300 border border-white/8",
+  overdue: "bg-amber-400/15 text-amber-300 border border-amber-400/30",
   plain: "bg-accent/18 text-accent border border-accent/25",
 };
 
@@ -175,7 +185,9 @@ function FocusChart({
   const { pts, peakIdx, path } = useMemo(() => {
     const max = Math.max(...series.map((s) => s.value), 0.0001);
     const pts: [number, number][] = series.map((s, i) => [
-      PX + (i * (W - PX * 2)) / Math.max(series.length - 1, 1),
+      series.length === 1
+        ? W / 2
+        : PX + (i * (W - PX * 2)) / (series.length - 1),
       H - 8 - (s.value / max) * (H - 8 - PY),
     ]);
     const peakIdx = series.reduce(
@@ -185,8 +197,20 @@ function FocusChart({
     return { pts, peakIdx, path: smoothPath(pts) };
   }, [series]);
 
-  if (!series.length)
-    return <p className="py-6 text-center text-muted">Belum ada data fokus</p>;
+  // Kosong / semua 0 → tampilkan keadaan kosong, bukan grafik palsu
+  if (!series.length || !series.some((s) => s.value > 0))
+    return (
+      <div className="grid min-h-40 flex-1 place-items-center rounded-xl border border-dashed border-white/10 bg-black/20 px-4 text-center">
+        <div>
+          <p className="text-[0.6562rem] font-semibold text-zinc-200">
+            Belum ada data fokus
+          </p>
+          <p className="mt-1 text-[0.5312rem] text-muted">
+            Mulai sesi fokus, grafiknya muncul di sini.
+          </p>
+        </div>
+      </div>
+    );
 
   const activeIdx = hoveredIdx ?? peakIdx;
   const activePoint = series[activeIdx];
@@ -197,7 +221,10 @@ function FocusChart({
       : `${fmtNum(activePoint.value)}h · ${activePoint.day}${activeIdx === peakIdx ? " (peak)" : ""}`;
 
   const [ax, ay] = pts[activeIdx];
-  const area = `${path} L${pts[pts.length - 1][0]},${H} L${pts[0][0]},${H} Z`;
+  // Dengan 1 titik, path kosong → jangan digambar (ini yang bikin error <path> d)
+  const area = path
+    ? `${path} L${pts[pts.length - 1][0]},${H} L${pts[0][0]},${H} Z`
+    : "";
 
   return (
     <div
@@ -218,14 +245,18 @@ function FocusChart({
               <stop offset="1" stopColor="#2dd4bf" stopOpacity="0" />
             </linearGradient>
           </defs>
-          <path d={area} fill="url(#fill)" />
-          <path
-            d={path}
-            fill="none"
-            stroke="#2dd4bf"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-          />
+          {path && (
+            <>
+              <path d={area} fill="url(#fill)" />
+              <path
+                d={path}
+                fill="none"
+                stroke="#2dd4bf"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </>
+          )}
         </svg>
 
         {pts.map(([x, y], i) => {
@@ -305,6 +336,7 @@ export default function Dashboard({
   onStartFocus,
   onResetTimer,
   onTaskAction,
+  onOpenTodo,
 }: DashboardProps) {
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -420,31 +452,101 @@ export default function Dashboard({
       : secondsLeft;
 
   const computedStats = useMemo(() => {
-    if (!todoTasks || !todoTasks.length) {
-      const pct = Math.min(100, Math.max(0, data.taskProgress.percent));
+    // Hanya pakai angka bawaan kalau daftar task memang tidak dikirim sama sekali
+    if (!todoTasks) {
       return {
-        pct,
+        pct: Math.min(100, Math.max(0, data.taskProgress.percent)),
+        inProgressCount: data.stats.inProgress,
         completedCount: data.stats.completed,
         remainingCount: data.stats.inProgress + data.stats.upNext,
+        remainingTarget: "today" as TodoFilterCategory,
         totalHours: data.focus.totalHours,
         series: data.focus.series,
       };
     }
 
-    const totalCount = todoTasks.length;
-    const completedCount = todoTasks.filter((t) => Boolean(t.done)).length;
-    const remainingCount = totalCount - completedCount;
-    const pct = Math.round((completedCount / totalCount) * 100);
+    const open = todoTasks.filter((t) => !t.done);
+    const completedCount = todoTasks.length - open.length;
+    const todayCount = open.filter((t) => t.date === currentDateIso).length;
+    const upcomingCount = open.filter((t) => t.date > currentDateIso).length;
+    const overdueCount = open.length - todayCount - upcomingCount;
 
-    const totalMinutes = todoTasks.reduce(
-      (sum, t) => sum + (Number(t.focusMinutes) || 0),
-      0,
-    );
-    const totalHours = Number((totalMinutes / 60).toFixed(1));
-    const series = buildFocusSeriesFromTasks(todoTasks, data.focus.series);
+    // Remaining → buka tab yang isinya memang ada
+    const remainingTarget: TodoFilterCategory =
+      todayCount > 0
+        ? "today"
+        : upcomingCount > 0
+          ? "upcoming"
+          : overdueCount > 0
+            ? "overdue"
+            : "today";
 
-    return { pct, completedCount, remainingCount, totalHours, series };
-  }, [todoTasks, data]);
+    return {
+      pct: todoTasks.length
+        ? Math.round((completedCount / todoTasks.length) * 100)
+        : 0,
+      inProgressCount: isSessionActiveOrLocked ? 1 : 0,
+      completedCount,
+      remainingCount: open.length,
+      remainingTarget,
+      totalHours: data.focus.totalHours,
+      series: data.focus.series,
+    };
+  }, [todoTasks, data, currentDateIso, isSessionActiveOrLocked]);
+
+  // Antrian task: dari task sungguhan (hari ini → mendatang → terlewat), maksimal 3
+  const queueTasks = useMemo<DashboardData["tasks"]>(() => {
+    if (!todoTasks) return data.tasks;
+    const rank = (t: TodoTaskItem) =>
+      t.date === currentDateIso ? 0 : t.date > currentDateIso ? 1 : 2;
+
+    return todoTasks
+      .filter((t) => !t.done)
+      .sort(
+        (a, b) =>
+          rank(a) - rank(b) ||
+          `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`),
+      )
+      .slice(0, 3)
+      .map((t) => {
+        const overdue = t.date < currentDateIso;
+        const mins = Number(t.focusMinutes) || 25;
+        const isCurrent = t.id === displayedTask?.id;
+        return {
+          id: t.id,
+          time:
+            t.date === currentDateIso
+              ? t.startTime
+              : `${t.date.slice(5)} · ${t.startTime}`,
+          title: t.title,
+          tag: overdue
+            ? "Overdue"
+            : mins >= 30
+              ? "Deep"
+              : mins >= 16
+                ? "Focus"
+                : "Quick",
+          variant: (overdue
+            ? "overdue"
+            : mins >= 30
+              ? "deep"
+              : mins >= 16
+                ? "reading"
+                : "quick") as TagVariant,
+          action: isCurrent && activeSessionRunning ? "In Progress" : "Start",
+          active: isCurrent,
+        };
+      });
+  }, [
+    todoTasks,
+    data.tasks,
+    currentDateIso,
+    displayedTask,
+    activeSessionRunning,
+  ]);
+
+  const openTodo = (filter: TodoFilterCategory) =>
+    onOpenTodo ? onOpenTodo(filter) : onNavigate?.("todo");
 
   const hasNoTaskNow = Boolean(
     todoTasks && !displayedTask && !isSessionActiveOrLocked,
@@ -462,7 +564,6 @@ export default function Dashboard({
       onDeviceNote={data.onDeviceNote}
     >
       <main className="grid flex-1 grid-cols-1 gap-3 lg:grid-cols-[1fr_1fr_1.08fr] lg:grid-rows-[auto_1fr]">
-        {/* Task progress (sinkron dengan task Done) */}
         <GlassCard
           className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
         >
@@ -487,26 +588,45 @@ export default function Dashboard({
           </div>
           <div className="mt-auto grid grid-cols-3 divide-x divide-white/8 rounded-xl bg-black/30 px-1.5 py-2.5 text-center">
             {[
-              { n: data.stats.inProgress, l: "In Progress", c: "" },
+              {
+                n: computedStats.inProgressCount,
+                l: "In Progress",
+                c: "",
+                hint: "Buka Focus Timer",
+                go: () => onNavigate?.("timer"),
+              },
               {
                 n: computedStats.completedCount,
                 l: "Completed",
                 c: "text-accent",
+                hint: "Lihat task di Done",
+                go: () => openTodo("done"),
               },
-              { n: computedStats.remainingCount, l: "Remaining", c: "" },
+              {
+                n: computedStats.remainingCount,
+                l: "Remaining",
+                c: "",
+                hint: `Lihat task di ${REMAINING_LABEL[computedStats.remainingTarget]}`,
+                go: () => openTodo(computedStats.remainingTarget),
+              },
             ].map((s) => (
-              <div
+              <button
                 key={s.l}
-                className={`rounded-lg py-0.5 hover:bg-white/[0.03] ${SMOOTH_TRANSITION}`}
+                type="button"
+                onClick={s.go}
+                title={s.hint}
+                aria-label={`${s.n} ${s.l}. ${s.hint}`}
+                className={`group cursor-pointer rounded-lg py-0.5 hover:bg-accent/10 active:scale-95 focus-visible:outline-2 focus-visible:outline-accent ${SMOOTH_TRANSITION}`}
               >
                 <b className={`block text-[0.9375rem] ${s.c}`}>{s.n}</b>
-                <small className="text-[0.5312rem] text-muted">{s.l}</small>
-              </div>
+                <small className="text-[0.5312rem] text-muted group-hover:text-accent">
+                  {s.l}
+                </small>
+              </button>
             ))}
           </div>
         </GlassCard>
 
-        {/* Session */}
         <GlassCard
           className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
         >
@@ -576,7 +696,6 @@ export default function Dashboard({
           </button>
         </GlassCard>
 
-        {/* Kolom kanan: Focus Activity (sesuai task) + System Reminders */}
         <div className="grid gap-3 lg:row-span-2 lg:grid-rows-[1fr_auto]">
           <GlassCard
             className={`flex flex-col hover:border-white/14 ${SMOOTH_TRANSITION}`}
@@ -631,16 +750,39 @@ export default function Dashboard({
           </GlassCard>
         </div>
 
-        {/* Smart queue tanpa Add a quick task */}
         <GlassCard
           className={`flex flex-col hover:border-white/14 lg:col-span-2 ${SMOOTH_TRANSITION}`}
         >
           <Row>
             <b className="text-[0.6875rem] font-semibold">Smart Task Queue</b>
+            <button
+              type="button"
+              onClick={() => openTodo(computedStats.remainingTarget)}
+              className={`cursor-pointer rounded-full px-2 py-0.5 text-[0.5625rem] text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent ${SMOOTH_TRANSITION}`}
+            >
+              Lihat semua →
+            </button>
           </Row>
 
           <div className="mt-3 grid flex-1 grid-cols-1 gap-2.5 md:grid-cols-3">
-            {data.tasks.map((t) => (
+            {queueTasks.length === 0 && (
+              <div className="col-span-full grid place-items-center gap-2 rounded-xl border border-dashed border-white/10 bg-black/20 py-8 text-center">
+                <p className="text-[0.6562rem] font-semibold text-zinc-200">
+                  Belum ada task
+                </p>
+                <p className="text-[0.5312rem] text-muted">
+                  Tambahkan task di To-Do List, nanti antriannya muncul di sini.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openTodo("today")}
+                  className={`cursor-pointer rounded-full border border-accent/55 bg-accent/20 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/30 ${SMOOTH_TRANSITION}`}
+                >
+                  + Add Task
+                </button>
+              </div>
+            )}
+            {queueTasks.map((t) => (
               <article
                 key={t.id}
                 className={`group grid grid-rows-[auto_1fr_auto] gap-3 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${

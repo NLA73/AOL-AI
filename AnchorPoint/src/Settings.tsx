@@ -28,6 +28,8 @@ export interface SettingsData {
     softChime: boolean;
     shortTextMessage: boolean;
     escalateIfDrifting: boolean;
+    /** Seconds of continuous distraction before a reminder fires. */
+    remindAfterSec: number;
   };
 }
 
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
     softChime: true,
     shortTextMessage: true,
     escalateIfDrifting: true,
+    remindAfterSec: 20,
   },
 };
 
@@ -178,6 +181,11 @@ function CheckBoxRow({
 
 const FOCUS_OPTIONS: FocusLength[] = [15, 25, 35, 45];
 const BREAK_OPTIONS: BreakLength[] = [5, 10, 15];
+
+const REMIND_AFTER_OPTIONS_SEC = [10, 20, 30, 60, 120, 300];
+
+const formatRemindAfter = (sec: number) =>
+  sec < 60 ? `${sec} sec` : `${Math.round(sec / 60)} min`;
 
 const SENSITIVITY_OPTIONS: {
   key: AttentionSensitivity;
@@ -605,6 +613,31 @@ export default function Settings({
                   }))
                 }
               />
+            </div>
+
+            <div>
+              <label className="mb-0.5 block text-[0.5625rem] font-semibold text-zinc-300">
+                Remind me after I&apos;ve been distracted for
+              </label>
+              <small className="mb-1 block text-[0.5312rem] text-muted">
+                Each stretch this long counts as one drift.
+              </small>
+              <div className="grid grid-cols-3 gap-1.5">
+                {REMIND_AFTER_OPTIONS_SEC.map((sec) => (
+                  <PillOption
+                    key={sec}
+                    active={draft.reminders.remindAfterSec === sec}
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        reminders: { ...p.reminders, remindAfterSec: sec },
+                      }))
+                    }
+                  >
+                    {formatRemindAfter(sec)}
+                  </PillOption>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-white/8 pt-2">

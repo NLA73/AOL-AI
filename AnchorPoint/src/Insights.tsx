@@ -152,6 +152,18 @@ export const INITIAL_INSIGHTS: InsightsData = {
   computeFooterText: "All patterns are computed locally on your device.",
 };
 
+/** Keadaan awal tanpa data sama sekali: semua kosong, tidak ada angka contoh. */
+export const EMPTY_INSIGHTS: InsightsData = {
+  range: "week",
+  seriesByRange: { day: [], week: [], month: [] },
+  totalDrifts: 0,
+  driftWindowLabel: "0 drifts · 7d",
+  distractions: [],
+  suggestions: [],
+  computeSourceLabel: "On-device",
+  computeFooterText: "All patterns are computed locally on your device.",
+};
+
 export function applyAiAnalysisToInsights(
   current: InsightsData,
   payload: {
@@ -542,6 +554,17 @@ export default function Insights({
             </div>
 
             <div className="grid gap-1">
+              {data.distractions.length === 0 && (
+                <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
+                  <p className="text-[0.5625rem] font-semibold text-zinc-200">
+                    Belum ada gangguan tercatat
+                  </p>
+                  <p className="mt-0.5 text-[0.5rem] text-muted">
+                    Setelah beberapa sesi fokus, hal yang menarik perhatianmu
+                    muncul di sini.
+                  </p>
+                </div>
+              )}
               {data.distractions.map((item) => {
                 const widthPct =
                   item.percent ??
@@ -581,7 +604,7 @@ export default function Insights({
               })}
             </div>
 
-            {data.distractionFootnote && (
+            {data.distractionFootnote && data.distractions.length > 0 && (
               <div className="mt-auto rounded-lg border border-white/8 bg-black/30 px-2 py-1 text-[0.4688rem] leading-tight text-muted">
                 {data.distractionFootnote}
               </div>
@@ -599,7 +622,7 @@ export default function Insights({
                   Small adjustments tailored to your focus curve.
                 </p>
               </div>
-              {data.badgeText && (
+              {data.badgeText && data.suggestions.length > 0 && (
                 <span className="shrink-0 rounded-full border border-accent/35 bg-accent/12 px-2 py-0.5 text-[0.5rem] font-medium text-accent">
                   {data.badgeText}
                 </span>
@@ -607,6 +630,17 @@ export default function Insights({
             </div>
 
             <div className="grid gap-1.5">
+              {data.suggestions.length === 0 && (
+                <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
+                  <p className="text-[0.5625rem] font-semibold text-zinc-200">
+                    Belum cukup data untuk saran
+                  </p>
+                  <p className="mt-0.5 text-[0.5rem] text-muted">
+                    Selesaikan beberapa sesi fokus dulu, nanti saran muncul di
+                    sini.
+                  </p>
+                </div>
+              )}
               {data.suggestions.map((sug, idx) => {
                 const activeCard = Boolean(sug.highlighted || idx === 0);
                 return (

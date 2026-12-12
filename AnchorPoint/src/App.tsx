@@ -1,6 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildFocusChartFromSamples,
+  buildInsightsFromSamples,
+  type AiAnalysisSample,
+} from "./ai/focusTelemetry";
+import { useFocusTelemetryLoop } from "./ai/useFocusTelemetryLoop";
+import {
+  createNudgeEngineState,
+  evaluateNudge,
+  clampDriftAfterSec,
+  evaluateSiteDrift,
+  forgiveLastDrift,
+  snoozeEngine,
+} from "./nudge/nudgeEngine";
+import NudgeWindow, { isNudgeWindow } from "./nudge/nudgeWindow";
+import { hideNudge, showNudge } from "./nudge/overlay";
+import {
+  NUDGE_KEYS,
+  type NudgeAction,
+  type NudgeActionMessage,
+  type NudgePayload,
+} from "./nudge/types";
 import Dashboard, { type DashboardData } from "./Dashboard";
 import FocusTimer, { type SessionPhase, type TimerMode } from "./FocusTimer";
+import Insights, { type InsightsData } from "./Insights";
 import PopUp, { type PopupSettingsLike } from "./Pop-Up";
 import Settings, {
   DEFAULT_SETTINGS as DEFAULT_SETTINGS_DATA,
@@ -11,6 +34,7 @@ import TodoList, {
   INITIAL_TODO_TASKS,
   computeEndTime,
   getLocalTodayIso,
+  type TodoFilterCategory,
   type TodoTaskItem,
 } from "./TodoList";
 
@@ -40,6 +64,7 @@ const STORAGE_KEYS = {
   settings: "anchorpoint.settings.v1",
   settingsData: "anchorpoint.settingsData.v1",
   timer: "anchorpoint.timer.v1",
+  aiSamples: "anchorpoint.ai.samples.v1",
 } as const;
 
 const CHANNEL_NAME = "anchorpoint-sync-v1";
@@ -75,14 +100,10 @@ const BASE_DASHBOARD_DATA: DashboardData = {
     percentLeft: 100,
   },
   focus: {
-    totalHours: 2.3,
+    totalHours: 0,
     rangeLabel: "This Week",
-    peakLabel: "1.2h · 12-11 (peak)",
-    series: [
-      { day: "12-11", value: 1.2 },
-      { day: "12-12", value: 0.7 },
-      { day: "12-13", value: 0.4 },
-    ],
+    peakLabel: "0.0h · No AI data yet",
+    series: [],
   },
   tasks: [
     {
@@ -328,6 +349,20 @@ function readInitialTimerSnapshot(
   }
 }
 
+function readInitialAiSamples(): AiAnalysisSample[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEYS.aiSamples);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed as AiAnalysisSample[];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [];
+}
+
 function detectPopupViewport(): boolean {
   if (typeof window === "undefined") return false;
   const params = new URLSearchParams(window.location.search);
@@ -378,7 +413,7 @@ function openFullTabView(hashView: "home" | "settings") {
   window.open(targetUrl, "_blank", "noopener,noreferrer");
 }
 
-export default function App() {
+function MainApp() {
   const instanceId = useRef<string>(
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID()
@@ -386,9 +421,18 @@ export default function App() {
   );
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastAppliedUpdatedAt = useRef<number>(0);
+  const nudgeEngine = useRef(createNudgeEngineState());
+  const activeNudgeRef = useRef<NudgePayload | null>(null);
+  const nudgeWindowIdRef = useRef<number | null>(null);
+  const nudgeSampleRef = useRef<(sample: AiAnalysisSample) => void>(() => {});
+  const nudgeActionRef = useRef<
+    (nudgeId: string, action: NudgeAction, host?: string) => void
+  >(() => {});
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [tasks, setTasks] = useState<TodoTaskItem[]>(readInitialTasks);
+  const [aiSamples, setAiSamples] =
+    useState<AiAnalysisSample[]>(readInitialAiSamples);
   const initialSnap = useMemo(
     () => readInitialTimerSnapshot(tasks),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -435,6 +479,31 @@ export default function App() {
     initialSnap.targetEndTime,
   );
   const [statusNote, setStatusNote] = useState<string>("");
+  const [todoFilter, setTodoFilter] = useState<TodoFilterCategory>("today");
+
+  const distractingDomains = useMemo(() => {
+    const sites = (settingsData.distractingSites as { sites?: string[] })
+      ?.sites;
+    if (Array.isArray(sites) && sites.length > 0) return sites;
+    return [
+      "youtube.com",
+      "instagram.com",
+      "tiktok.com",
+      "x.com",
+      "reddit.com",
+    ];
+  }, [settingsData.distractingSites]);
+
+  useFocusTelemetryLoop({
+    enabled: timerRunning && timerPhase === "focus",
+    cameraEnabled: settings.attentionCheck,
+    distractingDomains,
+    intervalMs: 5000,
+    onSample: (sample) => {
+      setAiSamples((prev) => [...prev.slice(-500), sample]);
+      nudgeSampleRef.current(sample);
+    },
+  });
 
   useEffect(() => {
     const clockId = window.setInterval(() => {
@@ -602,6 +671,25 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(
+        STORAGE_KEYS.aiSamples,
+        JSON.stringify(aiSamples),
+      );
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({ [STORAGE_KEYS.aiSamples]: aiSamples });
+      }
+      channelRef.current?.postMessage({
+        type: "aiSamples",
+        senderId: instanceId.current,
+        payload: aiSamples,
+      });
+    } catch {
+      // ignore storage errors
+    }
+  }, [aiSamples]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
         STORAGE_KEYS.settings,
         JSON.stringify(settings),
       );
@@ -699,6 +787,8 @@ export default function App() {
             applyExternalTimerSnapshot(msg.payload);
           } else if (msg.type === "tasks" && Array.isArray(msg.payload)) {
             setTasks(msg.payload as TodoTaskItem[]);
+          } else if (msg.type === "aiSamples" && Array.isArray(msg.payload)) {
+            setAiSamples(msg.payload as AiAnalysisSample[]);
           } else if (
             msg.type === "settings" &&
             msg.payload &&
@@ -731,6 +821,16 @@ export default function App() {
         try {
           const nextTasks = JSON.parse(e.newValue);
           if (Array.isArray(nextTasks)) setTasks(nextTasks as TodoTaskItem[]);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === STORAGE_KEYS.aiSamples && e.newValue) {
+        try {
+          const nextSamples = JSON.parse(e.newValue);
+          if (Array.isArray(nextSamples)) {
+            setAiSamples(nextSamples as AiAnalysisSample[]);
+          }
         } catch {
           // ignore
         }
@@ -779,6 +879,10 @@ export default function App() {
       if (Array.isArray(taskChange)) {
         setTasks(taskChange as TodoTaskItem[]);
       }
+      const sampleChange = changes[STORAGE_KEYS.aiSamples]?.newValue;
+      if (Array.isArray(sampleChange)) {
+        setAiSamples(sampleChange as AiAnalysisSample[]);
+      }
       const settingsChange = changes[STORAGE_KEYS.settings]?.newValue;
       if (settingsChange && typeof settingsChange === "object") {
         setSettings((prev) => ({
@@ -796,6 +900,17 @@ export default function App() {
       const timerChange = changes[STORAGE_KEYS.timer]?.newValue;
       if (timerChange !== undefined) {
         applyExternalTimerSnapshot(timerChange);
+      }
+      // Actions clicked inside a nudge / site-pause overlay on another tab
+      const nudgeAction = changes[NUDGE_KEYS.action]?.newValue as
+        | NudgeActionMessage
+        | undefined;
+      if (nudgeAction && typeof nudgeAction.action === "string") {
+        nudgeActionRef.current(
+          nudgeAction.nudgeId,
+          nudgeAction.action,
+          nudgeAction.host,
+        );
       }
     };
 
@@ -818,6 +933,7 @@ export default function App() {
       chrome.storage.local.get(
         [
           STORAGE_KEYS.tasks,
+          STORAGE_KEYS.aiSamples,
           STORAGE_KEYS.settings,
           STORAGE_KEYS.settingsData,
           STORAGE_KEYS.timer,
@@ -828,6 +944,11 @@ export default function App() {
           const nextTasks = items[STORAGE_KEYS.tasks];
           if (Array.isArray(nextTasks)) {
             setTasks(nextTasks as TodoTaskItem[]);
+          }
+
+          const nextSamples = items[STORAGE_KEYS.aiSamples];
+          if (Array.isArray(nextSamples)) {
+            setAiSamples(nextSamples as AiAnalysisSample[]);
           }
 
           const nextSettings = items[STORAGE_KEYS.settings];
@@ -1226,6 +1347,224 @@ export default function App() {
     broadcastTimerAction,
   ]);
 
+  // ---------------------------------------------------------------- nudges
+  const closeNudgeWindow = useCallback(() => {
+    const id = nudgeWindowIdRef.current;
+    nudgeWindowIdRef.current = null;
+    if (id == null) return;
+    try {
+      chrome.windows.remove(id, () => void chrome.runtime.lastError);
+    } catch {
+      // window already gone
+    }
+  }, []);
+
+  const openNudgeWindow = useCallback((payload: NudgePayload) => {
+    const size =
+      payload.level === 1
+        ? { w: 540, h: 160 }
+        : payload.level === 2
+          ? { w: 470, h: 260 }
+          : { w: 540, h: 420 };
+    const sc = window.screen as Screen & {
+      availLeft?: number;
+      availTop?: number;
+    };
+    const left =
+      payload.level === 3
+        ? Math.round((sc.availLeft ?? 0) + (sc.availWidth - size.w) / 2)
+        : Math.round((sc.availLeft ?? 0) + sc.availWidth - size.w - 24);
+    const top =
+      payload.level === 3
+        ? Math.round((sc.availTop ?? 0) + (sc.availHeight - size.h) / 3)
+        : (sc.availTop ?? 0) + 24;
+
+    chrome.windows.create(
+      {
+        url: chrome.runtime.getURL("index.html?nudge=1"),
+        type: "popup",
+        width: size.w,
+        height: size.h,
+        left,
+        top,
+        focused: true,
+      },
+      (win) => {
+        void chrome.runtime.lastError;
+        if (win?.id != null) nudgeWindowIdRef.current = win.id;
+      },
+    );
+  }, []);
+
+  const publishNudge = useCallback(
+    (payload: NudgePayload | null) => {
+      activeNudgeRef.current = payload;
+
+      // Extension: a small always-on-top popup window, whatever tab you're on.
+      if (
+        typeof chrome !== "undefined" &&
+        typeof chrome.windows?.create === "function" &&
+        chrome.storage?.local
+      ) {
+        closeNudgeWindow();
+        try {
+          chrome.storage.local.set({ [NUDGE_KEYS.nudge]: payload }, () => {
+            if (payload) openNudgeWindow(payload);
+          });
+        } catch {
+          // ignore storage errors
+        }
+        return;
+      }
+
+      // Plain web dev server: in-page overlay (only visible on this tab).
+      if (
+        payload &&
+        document.visibilityState === "visible" &&
+        !detectPopupViewport()
+      ) {
+        showNudge(payload, (action) =>
+          nudgeActionRef.current(payload.id, action),
+        );
+      } else {
+        hideNudge();
+      }
+    },
+    [closeNudgeWindow, openNudgeWindow],
+  );
+
+  const pauseTimerForNudge = (left: number) => {
+    setRemainingSeconds(left);
+    setTargetEndTime(null);
+    setTimerRunning(false);
+    broadcastTimerAction({
+      timerMode,
+      timerPhase,
+      selectedTaskId: activeTask?.id ?? selectedTaskId,
+      customMinutes,
+      customBreakMinutes,
+      remainingSeconds: left,
+      timerLocked: true,
+      timerRunning: false,
+      targetEndTime: null,
+    });
+  };
+
+  nudgeSampleRef.current = (sample: AiAnalysisSample) => {
+    if (!timerRunning || timerPhase !== "focus") return;
+
+    const liveRemaining = targetEndTime
+      ? Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000))
+      : remainingSeconds;
+    if (liveRemaining <= 0) return;
+
+    const { state, nudge } = evaluateNudge(nudgeEngine.current, sample, {
+      taskTitle: timerMode === "task" ? activeTask?.title : undefined,
+      remainingSeconds: liveRemaining,
+      driftAfterSec: clampDriftAfterSec(settingsData.reminders?.remindAfterSec),
+    });
+    nudgeEngine.current = state;
+
+    if (!nudge) {
+      // Back on track → quietly dismiss a soft / gentle nudge still on screen.
+      const shown = activeNudgeRef.current;
+      if (sample.state === "focused" && shown && shown.level < 3) {
+        publishNudge(null);
+      }
+      return;
+    }
+
+    if (nudge.level === 3) pauseTimerForNudge(liveRemaining);
+    publishNudge(nudge);
+  };
+
+  nudgeActionRef.current = (
+    nudgeId: string,
+    action: NudgeAction,
+    host?: string,
+  ) => {
+    if (action === "continued") {
+      // Opened a distracting site anyway → counts as a drift.
+      if (!timerRunning || timerPhase !== "focus") return;
+      const liveRemaining = targetEndTime
+        ? Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000))
+        : remainingSeconds;
+      if (liveRemaining <= 0) return;
+
+      const { state, nudge } = evaluateSiteDrift(
+        nudgeEngine.current,
+        host || "that site",
+        {
+          taskTitle: timerMode === "task" ? activeTask?.title : undefined,
+          remainingSeconds: liveRemaining,
+          driftAfterSec: clampDriftAfterSec(
+            settingsData.reminders?.remindAfterSec,
+          ),
+        },
+      );
+      nudgeEngine.current = state;
+      if (nudge) {
+        if (nudge.level === 3) pauseTimerForNudge(liveRemaining);
+        publishNudge(nudge);
+      }
+      return;
+    }
+
+    if (action === "avoided") {
+      setSettings((prev) => ({
+        ...prev,
+        nudgesAvoided: (Number(prev.nudgesAvoided) || 0) + 1,
+      }));
+      return;
+    }
+
+    const shown = activeNudgeRef.current;
+    if (shown && nudgeId && shown.id !== nudgeId) return; // stale click
+
+    const now = Date.now();
+    switch (action) {
+      case "studying":
+        nudgeEngine.current = forgiveLastDrift(
+          snoozeEngine(nudgeEngine.current, 10 * 60_000, now),
+        );
+        break;
+      case "snooze":
+        nudgeEngine.current = snoozeEngine(
+          nudgeEngine.current,
+          5 * 60_000,
+          now,
+        );
+        break;
+      case "break":
+        handleTakeBreak();
+        break;
+      case "resume":
+        if (!timerRunning) handleToggleRunning();
+        break;
+      case "end":
+        handleResetTimer();
+        break;
+      default:
+        break;
+    }
+    publishNudge(null);
+  };
+
+  // Not running / not in a focus phase → forget the current streak.
+  useEffect(() => {
+    if (!timerRunning || timerPhase !== "focus") {
+      nudgeEngine.current = { ...nudgeEngine.current, streak: 0 };
+    }
+  }, [timerRunning, timerPhase]);
+
+  // Session ended / reset → clear everything.
+  useEffect(() => {
+    if (!timerLocked) {
+      nudgeEngine.current = createNudgeEngineState();
+      if (activeNudgeRef.current) publishNudge(null);
+    }
+  }, [timerLocked, publishNudge]);
+
   const handleTogglePopupSetting = useCallback(
     (
       key: "attentionCheck" | "fiveSecondPause" | "brownNoise",
@@ -1267,6 +1606,16 @@ export default function App() {
     }));
   }, []);
 
+  const aiChart = useMemo(
+    () => buildFocusChartFromSamples(aiSamples),
+    [aiSamples],
+  );
+
+  const insightsData: InsightsData = useMemo(
+    () => buildInsightsFromSamples(aiSamples, "week"),
+    [aiSamples],
+  );
+
   const dashboardData: DashboardData = useMemo(() => {
     const completed = tasks.filter((t) => Boolean(t.done)).length;
     const total = tasks.length;
@@ -1283,6 +1632,12 @@ export default function App() {
         inProgress: timerRunning ? 1 : 0,
         completed,
         upNext: Math.max(0, total - completed),
+      },
+      focus: {
+        totalHours: aiChart.totalHours,
+        rangeLabel: "This Week",
+        peakLabel: aiChart.peakLabel,
+        series: aiChart.series,
       },
       reminders: [
         {
@@ -1309,7 +1664,7 @@ export default function App() {
         subtitle: "Camera video is processed locally on your device.",
       },
     };
-  }, [tasks, timerRunning, settings, activeUser]);
+  }, [tasks, timerRunning, settings, activeUser, aiChart]);
 
   if (isPopupView) {
     return (
@@ -1393,6 +1748,8 @@ export default function App() {
           setTasks((prev) => prev.filter((t) => t.id !== taskId));
         }}
         onStartTask={handleStartTaskSession}
+        filter={todoFilter}
+        onFilterChange={setTodoFilter}
       />
     );
   }
@@ -1517,6 +1874,20 @@ export default function App() {
     );
   }
 
+  if (activeNav === "insights") {
+    return (
+      <Insights
+        user={activeUser}
+        data={insightsData}
+        activeNav={activeNav}
+        menuOpen={menuOpen}
+        onMenuToggle={setMenuOpen}
+        onNavigate={handleNavigate}
+        onDeviceNote={dashboardData.onDeviceNote}
+      />
+    );
+  }
+
   return (
     <Dashboard
       data={dashboardData}
@@ -1531,15 +1902,25 @@ export default function App() {
       onNavigate={handleNavigate}
       onStartFocus={handleDashboardStartFocus}
       onResetTimer={handleResetTimer}
+      onOpenTodo={(filter) => {
+        setTodoFilter(filter);
+        handleNavigate("todo");
+      }}
       onTaskAction={(taskId) => {
-        const candidate = tasks.find((t) => !t.done);
+        const candidate =
+          tasks.find((t) => t.id === taskId && !t.done) ??
+          tasks.find((t) => !t.done);
         if (candidate) {
           handleStartTaskSession(candidate);
         } else {
           handleNavigate("timer");
         }
-        void taskId;
       }}
     />
   );
+}
+
+export default function App() {
+  if (isNudgeWindow()) return <NudgeWindow />;
+  return <MainApp />;
 }

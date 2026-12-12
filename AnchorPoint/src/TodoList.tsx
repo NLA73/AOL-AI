@@ -10,7 +10,7 @@ import {
 } from "./Shell";
 export type { NavKey };
 
-export type TodoFilterCategory = "upcoming" | "today" | "done";
+export type TodoFilterCategory = "upcoming" | "today" | "overdue" | "done";
 
 export interface TodoTaskItem {
   id: string;
@@ -40,6 +40,9 @@ export interface TodoListProps {
   onToggleDone?: (taskId: string) => void;
   onRemoveTask?: (taskId: string) => void;
   onStartTask?: (task: TodoTaskItem) => void;
+  /** Tab yang sedang dibuka (dikontrol dari luar, mis. dari angka di Dashboard) */
+  filter?: TodoFilterCategory;
+  onFilterChange?: (filter: TodoFilterCategory) => void;
 }
 
 function svgDataUrl(svg: string): string {
@@ -735,9 +738,15 @@ export default function TodoList({
   onToggleDone,
   onRemoveTask,
   onStartTask,
+  filter,
+  onFilterChange,
 }: TodoListProps) {
-  const [filterCategory, setFilterCategory] =
-    useState<TodoFilterCategory>("today");
+  const [innerFilter, setInnerFilter] = useState<TodoFilterCategory>("today");
+  const filterCategory = filter ?? innerFilter;
+  const setFilterCategory = (next: TodoFilterCategory) => {
+    setInnerFilter(next);
+    onFilterChange?.(next);
+  };
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [modalOpen, setModalOpen] = useState<boolean>(false);
@@ -753,6 +762,8 @@ export default function TodoList({
         matchesCategory = isDone;
       } else if (filterCategory === "today") {
         matchesCategory = !isDone && item.date === todayIso;
+      } else if (filterCategory === "overdue") {
+        matchesCategory = !isDone && item.date < todayIso;
       } else {
         matchesCategory = !isDone && item.date > todayIso;
       }
@@ -778,6 +789,17 @@ export default function TodoList({
         : keyB.localeCompare(keyA);
     });
   }, [tasks, filterCategory, todayIso, searchQuery, sortOrder]);
+
+  // Jumlah per tab (biar kelihatan kenapa "Remaining" di Dashboard ada angkanya)
+  const counts = useMemo(
+    () => ({
+      today: tasks.filter((t) => !t.done && t.date === todayIso).length,
+      upcoming: tasks.filter((t) => !t.done && t.date > todayIso).length,
+      overdue: tasks.filter((t) => !t.done && t.date < todayIso).length,
+      done: tasks.filter((t) => t.done).length,
+    }),
+    [tasks, todayIso],
+  );
 
   const openCreateModal = () => {
     setEditingTask(null);
@@ -823,13 +845,16 @@ export default function TodoList({
                 className="cursor-pointer bg-transparent font-semibold text-zinc-100 focus-visible:outline-none"
               >
                 <option value="today" className="bg-[#0b1112] text-zinc-100">
-                  Today ({todayIso})
+                  Today ({todayIso}) · {counts.today}
                 </option>
                 <option value="upcoming" className="bg-[#0b1112] text-zinc-100">
-                  Upcoming
+                  Upcoming · {counts.upcoming}
+                </option>
+                <option value="overdue" className="bg-[#0b1112] text-zinc-100">
+                  Overdue · {counts.overdue}
                 </option>
                 <option value="done" className="bg-[#0b1112] text-zinc-100">
-                  Done
+                  Done · {counts.done}
                 </option>
               </select>
             </label>
@@ -881,6 +906,7 @@ export default function TodoList({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
             {visibleTasks.map((task) => {
               const isDone = Boolean(task.done);
+              const isOverdue = !isDone && task.date < todayIso;
               const displayEndTime =
                 task.endTime ||
                 computeEndTime(task.startTime, task.focusMinutes);
@@ -901,7 +927,14 @@ export default function TodoList({
                     <span className="absolute left-1.5 top-1.5 rounded-full border border-white/12 bg-black/75 px-1.5 py-0.5 text-[0.4688rem] font-medium text-accent">
                       {task.startTime}–{displayEndTime}
                     </span>
-                    <span className="absolute bottom-1.5 right-1.5 rounded-full border border-white/12 bg-black/75 px-1.5 py-0.5 text-[0.4688rem] font-medium text-zinc-200">
+                    <span
+                      className={`absolute bottom-1.5 right-1.5 rounded-full border px-1.5 py-0.5 text-[0.4688rem] font-medium ${
+                        isOverdue
+                          ? "border-amber-400/40 bg-amber-950/80 text-amber-300"
+                          : "border-white/12 bg-black/75 text-zinc-200"
+                      }`}
+                    >
+                      {isOverdue ? "Overdue · " : ""}
                       {formatShortDate(task.date)}
                     </span>
                   </div>
