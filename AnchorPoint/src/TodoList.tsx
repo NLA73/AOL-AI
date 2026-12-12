@@ -944,7 +944,7 @@ export default function TodoList({
                     isDone ? "border-accent/25 opacity-85" : ""
                   }`}
                 >
-                  <div className="relative h-20 w-full overflow-hidden rounded-lg border border-white/8 bg-black/35">
+                  <div className="relative h-32 w-full overflow-hidden rounded-lg border border-white/8 bg-black/35">
                     <img
                       src={resolveCoverImage(task.coverImage)}
                       alt={task.title}

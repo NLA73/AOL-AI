@@ -515,14 +515,13 @@ export default function Dashboard({
     const nowMs = new Date(`${currentDateIso}T${currentTimeHhMm}`).getTime();
     const distance = (t: TodoTaskItem) =>
       Math.abs(new Date(`${t.date}T${t.startTime}`).getTime() - nowMs);
-    const maxDays = queueRange === "day" ? 0 : queueRange === "week" ? 7 : 30;
-    const limit =
-      new Date(`${currentDateIso}T23:59`).getTime() + maxDays * 86_400_000;
+    const maxDays =
+      queueRange === "day" ? 0 : queueRange === "week" ? 7 : 30;
+    const limit = new Date(`${currentDateIso}T23:59`).getTime() + maxDays * 86_400_000;
 
     return todoTasks
       .filter(
-        (t) =>
-          !t.done && new Date(`${t.date}T${t.startTime}`).getTime() <= limit,
+        (t) => !t.done && new Date(`${t.date}T${t.startTime}`).getTime() <= limit,
       )
       .sort((a, b) => distance(a) - distance(b))
       .slice(0, 3)
@@ -555,8 +554,7 @@ export default function Dashboard({
                 ? "reading"
                 : "quick") as TagVariant,
           action: isCurrent && activeSessionRunning ? "In Progress" : "Start",
-          active:
-            displayedTask && activeSessionRunning ? isCurrent : index === 0,
+          active: displayedTask && activeSessionRunning ? isCurrent : index === 0,
           cover: resolveCoverImage(t.coverImage),
           description: t.description,
         };
@@ -795,9 +793,7 @@ export default function Dashboard({
                   aria-pressed={queueRange === r}
                   onClick={() => setQueueRange(r)}
                   className={`cursor-pointer rounded-full px-2 py-0.5 text-[0.5625rem] capitalize ${
-                    queueRange === r
-                      ? "bg-accent/20 text-accent"
-                      : "text-muted hover:text-accent"
+                    queueRange === r ? "bg-accent/20 text-accent" : "text-muted hover:text-accent"
                   }`}
                 >
                   {r}
@@ -834,26 +830,22 @@ export default function Dashboard({
             {queueTasks.map((t) => (
               <article
                 key={t.id}
-                className={`group grid grid-rows-[1fr_auto_auto_auto] gap-2 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${
+                className={`group grid grid-rows-[auto_auto_1fr_auto] gap-2 rounded-xl border bg-black/25 p-2.5 hover:-translate-y-0.5 hover:bg-black/35 ${SMOOTH_TRANSITION} ${
                   t.active
                     ? "border-accent/50 shadow-[0_8px_22px_rgba(45,212,191,.1)]"
                     : "border-white/8 hover:border-accent/35"
                 }`}
               >
                 {t.cover && (
-                  <div className="relative min-h-32 overflow-hidden rounded-lg">
-                    <img
-                      src={t.cover}
-                      alt=""
-                      className="absolute inset-0 size-full object-cover"
-                    />
+                  <div className="relative h-32 overflow-hidden rounded-lg">
+                    <img src={t.cover} alt="" className="absolute inset-0 size-full object-cover" />
                   </div>
                 )}
                 <small className="text-[0.5938rem] text-muted">{t.time}</small>
                 <div>
                   <b className="text-[0.6875rem] font-semibold text-zinc-100">
-                    {t.title}
-                  </b>
+                  {t.title}
+                </b>
                   {t.description && (
                     <p className="mt-1 line-clamp-3 break-words text-[0.5938rem] leading-relaxed text-muted">
                       {t.description}
