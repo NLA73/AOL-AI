@@ -12,7 +12,13 @@ import {
   buildInsightsFromSamples,
   type AiAnalysisSample,
 } from "./ai/focusTelemetry";
-import { useFocusTelemetryLoop } from "./ai/useFocusTelemetryLoop";
+import {
+  AttentionNotification,
+  showNotification,
+} from "./ai/AttentionNotification";
+import type { SessionSummary } from "./ai/attentionTypes";
+import { useAttentionMonitor } from "./ai/useAttentionMonitor";
+import { LocalAttentionAnalyzer } from "./ai/visionAndScreenAnalyzer";
 import {
   AUTH_SESSION_STORAGE_KEY,
   authLogout,
@@ -538,7 +544,9 @@ function MainApp() {
     ];
   }, [settingsData.distractingSites]);
 
-  const [facePresent, setFacePresent] = useState(false);
+  const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(
+    null,
+  );
   const [insightRange, setInsightRange] = useState<InsightRange>("week");
   const [authSession, setAuthSession] = useState<AuthSession | null>(
     readStoredSession,
@@ -568,9 +576,26 @@ function MainApp() {
   const driftAfterSec = clampDriftAfterSec(
     clampDriftAfterSec(settingsData.reminders?.remindAfterSec) * driftFactor,
   );
-  // Timer fokus ditahan selama kamera mati / wajah tidak terlihat.
-  const waitingFace =
-    !isPopupView && timerRunning && timerPhase === "focus" && !facePresent;
+
+  const attentionMonitor = useAttentionMonitor({
+    detectionFps: 8,
+    distractionBufferMs:
+      sensitivity === "relaxed"
+        ? 6000
+        : sensitivity === "sensitive"
+          ? 3000
+          : 4000,
+    drowsinessBufferMs: 3000,
+    headPoseThreshold:
+      sensitivity === "relaxed" ? 30 : sensitivity === "sensitive" ? 20 : 25,
+    eyeAspectRatioThreshold: 0.2,
+    notificationCooldownMs: 10000,
+    maxBlinkDurationMs: 1000,
+  });
+  const attentionMonitorRef = useRef(attentionMonitor);
+  attentionMonitorRef.current = attentionMonitor;
+  const screenAnalyzerRef = useRef<LocalAttentionAnalyzer | null>(null);
+  const wasLockedRef = useRef(false);
 
   useEffect(() => {
     window.addEventListener("pointerdown", unlockAlerts);
@@ -709,15 +734,115 @@ function MainApp() {
     });
   }, [flushTelemetry]);
 
-  useFocusTelemetryLoop({
-    enabled: !isPopupView && timerRunning && timerPhase === "focus",
-    minFocusScore:
-      sensitivity === "relaxed" ? 45 : sensitivity === "sensitive" ? 75 : 60,
-    onPresence: setFacePresent,
-    cameraEnabled: settings.attentionCheck,
-    distractingDomains,
-    intervalMs: 5000,
-    onSample: (sample) => {
+  // Sinkronisasi siklus hidup AI Attention Monitor dengan Focus Timer
+  useEffect(() => {
+    attentionMonitorRef.current.setOnNotification((message, type, reason) => {
+      showNotification(message, type, reason);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!timerLocked) {
+      wasLockedRef.current = false;
+      return;
+    }
+    if (!wasLockedRef.current) {
+      wasLockedRef.current = true;
+      attentionMonitorRef.current.resetCounters();
+    }
+  }, [timerLocked]);
+
+  useEffect(() => {
+    const monitor = attentionMonitorRef.current;
+    if (!isPopupView && timerRunning && timerPhase === "focus") {
+      void monitor.startMonitoring({ useCamera: settings.attentionCheck });
+      return () => {
+        monitor.stopMonitoring();
+      };
+    }
+    monitor.stopMonitoring();
+    return undefined;
+  }, [isPopupView, timerRunning, timerPhase, settings.attentionCheck]);
+
+  // Sampler telemetri 5 detik (memakai metrik dari attentionMonitor + konteks tab, tanpa kamera ganda)
+  useEffect(() => {
+    if (isPopupView || !timerRunning || timerPhase !== "focus") return;
+
+    if (!screenAnalyzerRef.current) {
+      screenAnalyzerRef.current = new LocalAttentionAnalyzer();
+    }
+    const analyzer = screenAnalyzerRef.current;
+    const minFocusScore =
+      sensitivity === "relaxed" ? 45 : sensitivity === "sensitive" ? 75 : 60;
+    const pad2 = (n: number) => String(n).padStart(2, "0");
+
+    const sampleTick = async () => {
+      let urlOrDomain = window.location.href;
+      let isTabVisible = document.visibilityState === "visible";
+
+      try {
+        if (typeof chrome !== "undefined" && chrome.tabs?.query) {
+          const tabs = await chrome.tabs.query({
+            active: true,
+            lastFocusedWindow: true,
+          });
+          if (tabs[0]) {
+            urlOrDomain = tabs[0].url ?? "";
+            isTabVisible = true;
+          }
+        }
+      } catch {
+        // fallback ke context window
+      }
+
+      const screenRelevance = analyzer.evaluateScreenRelevance({
+        urlOrDomain,
+        isTabVisible,
+        distractingDomains,
+      });
+
+      const metrics = attentionMonitorRef.current.getLiveMetrics();
+      const cameraActive = metrics.cameraStatus === "active";
+      let cameraGazeScore = 0;
+      if (cameraActive && metrics.faceDetected) {
+        const yawPenalty = Math.min(
+          100,
+          Math.abs(metrics.headPose?.yaw ?? 0) * 2.2,
+        );
+        const pitchPenalty = Math.min(
+          100,
+          Math.abs(metrics.headPose?.pitch ?? 0) * 2.2,
+        );
+        const drowsyPenalty =
+          metrics.ear !== null && metrics.ear < 0.2 ? 60 : 0;
+        cameraGazeScore = Math.max(
+          0,
+          Math.round(100 - Math.max(yawPenalty, pitchPenalty, drowsyPenalty)),
+        );
+      }
+
+      const { focusScore, state } = analyzer.fuseSignals({
+        faceDetected: metrics.faceDetected,
+        cameraGazeScore,
+        screenRelevance,
+        cameraEnabled: cameraActive,
+        minFocusScore,
+      });
+
+      const ts = Date.now();
+      const d = new Date(ts);
+      const sample: AiAnalysisSample = {
+        id: `${ts}-${Math.random().toString(36).slice(2, 8)}`,
+        timestamp: ts,
+        dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+        dayLabel: d.toLocaleDateString("en-US", { weekday: "short" }),
+        cameraGazeScore,
+        screenRelevance,
+        focusScore,
+        state,
+        durationSec: 5,
+      };
+
       setAiSamples((prev) => [...prev.slice(-500), sample]);
       nudgeSampleRef.current(sample);
 
@@ -735,8 +860,18 @@ function MainApp() {
           void flushTelemetry();
         }
       }
-    },
-  });
+    };
+
+    const id = window.setInterval(() => void sampleTick(), 5000);
+    return () => window.clearInterval(id);
+  }, [
+    isPopupView,
+    timerRunning,
+    timerPhase,
+    sensitivity,
+    distractingDomains,
+    flushTelemetry,
+  ]);
 
   useEffect(() => {
     const clockId = window.setInterval(() => {
@@ -1243,12 +1378,15 @@ function MainApp() {
   }, [applyExternalTimerSnapshot]);
 
   useEffect(() => {
-    if (!timerRunning || !targetEndTime || waitingFace) return;
+    if (!timerRunning || !targetEndTime) return;
 
     const tick = () => {
       const left = Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000));
       setRemainingSeconds(left);
       if (left <= 0) {
+        if (timerPhase === "focus" && !isPopupView) {
+          setSessionSummary(attentionMonitorRef.current.getSessionSummary());
+        }
         setTimerRunning(false);
         setTargetEndTime(null);
       }
@@ -1257,39 +1395,7 @@ function MainApp() {
     tick();
     const intervalId = window.setInterval(tick, 250);
     return () => window.clearInterval(intervalId);
-  }, [timerRunning, targetEndTime, waitingFace]);
-
-  // Selama ditahan, geser waktu selesai supaya sisa waktu tidak berkurang.
-  useEffect(() => {
-    if (!waitingFace) return;
-    const hold = () => {
-      const endAt = Date.now() + remainingSeconds * 1000;
-      setTargetEndTime(endAt);
-      broadcastTimerAction({
-        timerMode,
-        timerPhase,
-        selectedTaskId,
-        customMinutes,
-        customBreakMinutes,
-        remainingSeconds,
-        timerLocked: true,
-        timerRunning: true,
-        targetEndTime: endAt,
-      });
-    };
-    hold();
-    const id = window.setInterval(hold, 500);
-    return () => window.clearInterval(id);
-  }, [
-    waitingFace,
-    remainingSeconds,
-    timerMode,
-    timerPhase,
-    selectedTaskId,
-    customMinutes,
-    customBreakMinutes,
-    broadcastTimerAction,
-  ]);
+  }, [timerRunning, targetEndTime, timerPhase, isPopupView]);
 
   const handleSelectTask = useCallback(
     (taskId: string) => {
@@ -1562,6 +1668,8 @@ function MainApp() {
     setTimerPhase("focus");
     setRemainingSeconds(secs);
     setStatusNote("Timer reset.");
+    attentionMonitorRef.current.stopMonitoring();
+    attentionMonitorRef.current.resetCounters();
 
     broadcastTimerAction({
       timerMode,
@@ -1590,6 +1698,12 @@ function MainApp() {
         ? Math.max(1, Number(activeTask?.focusMinutes) || 25)
         : Math.max(1, Number(customMinutes) || 25);
     const nextSecs = focusMins * 60;
+
+    if (timerPhase === "focus" && !isPopupView) {
+      setSessionSummary(attentionMonitorRef.current.getSessionSummary());
+    }
+    attentionMonitorRef.current.stopMonitoring();
+    attentionMonitorRef.current.resetCounters();
 
     setTimerRunning(false);
     setTimerLocked(false);
@@ -1848,53 +1962,6 @@ function MainApp() {
     publishNudge(null);
   };
 
-  // Camera can't see a face → pause the timer and tell the user.
-  const hadFaceRef = useRef(false);
-  const cameraPauseRef = useRef<() => void>(() => {});
-  cameraPauseRef.current = () => {
-    pauseTimerForNudge(remainingSeconds);
-    setStatusNote("Timer paused: the camera can't detect your face.");
-    publishNudge({
-      id: `camera-${Date.now()}`,
-      kind: "camera",
-      level: 2,
-      title: "Camera can't detect your face",
-      body: settings.attentionCheck
-        ? "Timer paused. It can't run until your face is visible."
-        : "Timer paused. Turn on Attention check to run the timer.",
-      remainingLabel: "",
-      driftCount: 0,
-      maxDrifts: 3,
-      createdAt: Date.now(),
-    });
-  };
-
-  useEffect(() => {
-    if (!timerRunning || timerPhase !== "focus") {
-      hadFaceRef.current = false;
-      return;
-    }
-    if (facePresent) {
-      hadFaceRef.current = true;
-      if (activeNudgeRef.current?.kind === "camera") publishNudge(null);
-      return;
-    }
-    if (isPopupView) return;
-    // 8s to start the camera; once a face was seen, pause right away.
-    const id = window.setTimeout(
-      () => cameraPauseRef.current(),
-      hadFaceRef.current || !settings.attentionCheck ? 300 : 8000,
-    );
-    return () => window.clearTimeout(id);
-  }, [
-    timerRunning,
-    timerPhase,
-    facePresent,
-    isPopupView,
-    settings.attentionCheck,
-    publishNudge,
-  ]);
-
   // Suggest a rest after 50 minutes of focus without a break.
   const focusedSecRef = useRef(0);
   const lastFocusAtRef = useRef(0);
@@ -1924,17 +1991,12 @@ function MainApp() {
 
   useEffect(() => {
     if (timerPhase === "break") focusedSecRef.current = 0;
-    if (
-      isPopupView ||
-      !timerRunning ||
-      timerPhase !== "focus" ||
-      !facePresent
-    ) {
+    if (isPopupView || !timerRunning || timerPhase !== "focus") {
       return;
     }
     const id = window.setInterval(() => restTickRef.current(), 1000);
     return () => window.clearInterval(id);
-  }, [isPopupView, timerRunning, timerPhase, facePresent]);
+  }, [isPopupView, timerRunning, timerPhase]);
 
   // Not running / not in a focus phase → forget the current streak.
   useEffect(() => {
@@ -2279,13 +2341,27 @@ function MainApp() {
         remainingSeconds={remainingSeconds}
         running={timerRunning}
         locked={timerLocked}
-        statusNote={
-          !waitingFace
-            ? statusNote
-            : settings.attentionCheck
-              ? "Timer on hold: no face detected or camera is off."
-              : "Timer on hold: turn on Attention check (camera) in Settings."
-        }
+        statusNote={statusNote}
+        aiMonitor={{
+          attentionState: attentionMonitor.attentionState,
+          cameraStatus: attentionMonitor.cameraStatus,
+          distractionCount: attentionMonitor.distractionCount,
+          lastDistractionReason: attentionMonitor.lastDistractionReason,
+          audioMuted: attentionMonitor.audioMuted,
+          error: attentionMonitor.error,
+          attachPreviewVideo: attentionMonitor.attachPreviewVideo,
+          onToggleAudioMute: () => {
+            const muted = attentionMonitor.toggleAudioMute();
+            showNotification(
+              muted
+                ? "Suara notifikasi dimatikan"
+                : "Suara notifikasi diaktifkan",
+              "info",
+            );
+          },
+        }}
+        sessionSummary={sessionSummary}
+        onDismissSummary={() => setSessionSummary(null)}
         activeNav={activeNav}
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
@@ -2440,6 +2516,12 @@ function MainApp() {
   return (
     <AuthBarProvider value={authBarValue}>
       {fullPageView}
+      <AttentionNotification
+        audioMuted={attentionMonitor.audioMuted}
+        onToggleMute={() => {
+          attentionMonitor.toggleAudioMute();
+        }}
+      />
       <AuthModal
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}

@@ -1,16 +1,36 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AppShell,
   Dot,
   GlassCard,
+  GlassModal,
+  ROUND_BTN,
   SMOOTH_TRANSITION,
   type NavKey,
 } from "./Shell";
+import type {
+  AttentionState,
+  CameraStatus,
+  DistractionReason,
+  SessionSummary,
+} from "./ai/attentionTypes";
+import { DISTRACTION_REASON_LABELS } from "./ai/useAttentionMonitor";
 import type { TodoTaskItem } from "./TodoList";
 export type { NavKey };
 
 export type TimerMode = "free" | "task";
 export type SessionPhase = "focus" | "break";
+
+export interface FocusTimerAIProps {
+  attentionState: AttentionState;
+  cameraStatus: CameraStatus;
+  distractionCount: number;
+  lastDistractionReason: DistractionReason | null;
+  audioMuted: boolean;
+  error: string | null;
+  attachPreviewVideo: (el: HTMLVideoElement | null) => void;
+  onToggleAudioMute: () => void;
+}
 
 export interface FocusTimerProps {
   user: { name: string; initial: string };
@@ -38,6 +58,9 @@ export interface FocusTimerProps {
   onTakeBreak: () => void;
   onReset: () => void;
   onCompleteSession: () => void;
+  aiMonitor?: FocusTimerAIProps;
+  sessionSummary?: SessionSummary | null;
+  onDismissSummary?: () => void;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -141,7 +164,11 @@ export default function FocusTimer({
   onTakeBreak,
   onReset,
   onCompleteSession,
+  aiMonitor,
+  sessionSummary,
+  onDismissSummary,
 }: FocusTimerProps) {
+  const [showCameraPreview, setShowCameraPreview] = useState(false);
   const selectableTasks = useMemo(() => tasks.filter((t) => !t.done), [tasks]);
 
   const activeTask = useMemo(
@@ -415,8 +442,228 @@ export default function FocusTimer({
               {statusNote}
             </p>
           )}
+
+          {aiMonitor && (
+            <div className="grid gap-2.5 rounded-2xl border border-white/8 bg-black/30 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.5625rem] font-semibold ${
+                      aiMonitor.attentionState === "focused"
+                        ? "border-accent/45 bg-accent/15 text-accent"
+                        : aiMonitor.attentionState === "distracted"
+                          ? "border-amber-400/50 bg-amber-400/15 text-amber-300"
+                          : aiMonitor.attentionState === "monitoring_no_camera"
+                            ? "border-sky-400/40 bg-sky-400/12 text-sky-200"
+                            : aiMonitor.attentionState === "monitoring"
+                              ? "border-accent/35 bg-accent/10 text-zinc-200"
+                              : "border-white/10 bg-white/5 text-zinc-400"
+                    }`}
+                  >
+                    <Dot
+                      on={
+                        aiMonitor.attentionState === "focused" ||
+                        aiMonitor.attentionState === "monitoring"
+                      }
+                    />
+                    {aiMonitor.attentionState === "focused"
+                      ? "AI: Fokus"
+                      : aiMonitor.attentionState === "distracted"
+                        ? `AI: Tidak Fokus${
+                            aiMonitor.lastDistractionReason
+                              ? ` · ${DISTRACTION_REASON_LABELS[aiMonitor.lastDistractionReason]}`
+                              : ""
+                          }`
+                        : aiMonitor.attentionState === "monitoring_no_camera"
+                          ? "AI: Fallback Tab Switch"
+                          : aiMonitor.attentionState === "monitoring"
+                            ? aiMonitor.cameraStatus === "requesting"
+                              ? "Meminta izin kamera…"
+                              : "AI: Memulai…"
+                            : "AI: Standby"}
+                  </span>
+
+                  {(running || aiMonitor.distractionCount > 0) && (
+                    <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[0.5625rem] font-medium text-zinc-300">
+                      Gangguan: {aiMonitor.distractionCount}×
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {aiMonitor.cameraStatus === "active" && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCameraPreview((prev) => !prev)}
+                      className={`cursor-pointer rounded-full border border-white/12 bg-white/6 px-2.5 py-1 text-[0.5625rem] font-semibold text-zinc-200 hover:border-accent/45 hover:text-accent ${SMOOTH_TRANSITION}`}
+                    >
+                      {showCameraPreview ? "Hide Preview" : "Show Preview"}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={aiMonitor.onToggleAudioMute}
+                    aria-label={
+                      aiMonitor.audioMuted
+                        ? "Aktifkan suara notifikasi"
+                        : "Bisukan suara notifikasi"
+                    }
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold ${SMOOTH_TRANSITION} ${
+                      aiMonitor.audioMuted
+                        ? "border-rose-400/35 bg-rose-500/12 text-rose-200"
+                        : "border-white/12 bg-white/6 text-zinc-200 hover:border-accent/45 hover:text-accent"
+                    }`}
+                  >
+                    {aiMonitor.audioMuted ? "🔇 Muted" : "🔊 Sound"}
+                  </button>
+                </div>
+              </div>
+
+              {aiMonitor.error && (
+                <p className="rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 text-[0.5625rem] text-amber-200">
+                  ⚠ {aiMonitor.error}
+                </p>
+              )}
+
+              {showCameraPreview && aiMonitor.cameraStatus === "active" && (
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/50 p-2.5">
+                  <div className="relative h-24 w-36 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-black">
+                    <video
+                      ref={aiMonitor.attachPreviewVideo}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="size-full -scale-x-100 object-cover"
+                    />
+                    <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[0.4688rem] text-accent">
+                      Live · On-device
+                    </span>
+                  </div>
+                  <div className="text-[0.5625rem] leading-relaxed text-muted">
+                    <b className="block text-zinc-200">
+                      Preview Kamera (Opsional)
+                    </b>
+                    Deteksi wajah, arah kepala, dan kedipan mata diproses 100%
+                    lokal di browser. Video tidak pernah disimpan atau dikirim ke
+                    server.
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </GlassCard>
       </main>
+
+      <GlassModal
+        open={Boolean(sessionSummary)}
+        onClose={() => onDismissSummary?.()}
+        labelledBy="session-summary-title"
+        maxWidthClass="max-w-md"
+      >
+        {sessionSummary && (
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="session-summary-title"
+                  className="text-[0.875rem] font-semibold text-zinc-100"
+                >
+                  Ringkasan Sesi Fokus
+                </h2>
+                <p className="mt-0.5 text-[0.5625rem] text-muted">
+                  Evaluasi perhatian selama sesi belajar berlangsung.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onDismissSummary?.()}
+                aria-label="Tutup ringkasan"
+                className={`${ROUND_BTN} size-6 text-[0.625rem] text-zinc-300`}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Durasi
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-zinc-100 tabular-nums">
+                  {Math.floor(sessionSummary.sessionDurationMs / 60000)}m{" "}
+                  {Math.floor((sessionSummary.sessionDurationMs % 60000) / 1000)}
+                  s
+                </strong>
+              </div>
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Efisiensi
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-accent tabular-nums">
+                  {sessionSummary.focusEfficiency}%
+                </strong>
+              </div>
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Distracted
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-amber-300 tabular-nums">
+                  {sessionSummary.distractionCount}×
+                </strong>
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-white/8 bg-black/30 p-3">
+              <div className="flex items-center justify-between text-[0.5625rem]">
+                <span className="font-semibold text-zinc-200">
+                  Detail Kejadian Tidak Fokus
+                </span>
+                <span className="text-muted">
+                  {sessionSummary.hasCamera
+                    ? "Kamera + Tab Detection"
+                    : "Fallback Tab Detection"}
+                </span>
+              </div>
+
+              {sessionSummary.distractionCount === 0 ? (
+                <p className="mt-2 text-[0.5625rem] text-accent">
+                  Tidak ada gangguan tercatat pada sesi ini. Pertahankan!
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-1.5 text-[0.5625rem]">
+                  {(
+                    Object.entries(sessionSummary.breakdown) as [
+                      DistractionReason,
+                      number,
+                    ][]
+                  ).map(([reason, count]) => (
+                    <li
+                      key={reason}
+                      className="flex items-center justify-between rounded-lg border border-white/6 bg-white/[0.03] px-2.5 py-1"
+                    >
+                      <span className="text-zinc-200">
+                        {DISTRACTION_REASON_LABELS[reason] ?? reason}
+                      </span>
+                      <span className="font-semibold text-amber-300">
+                        {count}×
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onDismissSummary?.()}
+              className={`mt-3 w-full cursor-pointer rounded-xl border border-accent/55 bg-accent/20 py-2 text-[0.625rem] font-semibold text-accent hover:bg-accent/30 ${SMOOTH_TRANSITION}`}
+            >
+              Tutup Ringkasan
+            </button>
+          </div>
+        )}
+      </GlassModal>
     </AppShell>
   );
 }
