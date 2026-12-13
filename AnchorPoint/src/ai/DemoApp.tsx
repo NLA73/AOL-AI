@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { StudyTimer } from './StudyTimer';
 import { FocusTimerWithAI, useFocusTimerAI } from './FocusTimerIntegrationExample';
 import { showNotification } from './AttentionNotification';
@@ -368,7 +368,7 @@ function HookOnlyDemo() {
 
   const handleStart = async () => {
     setRunning(true);
-    const hasCamera = await aiMonitor.startMonitoring('Demo Session');
+    await aiMonitor.startMonitoring('Demo Session');
     
     aiMonitor.setOnAttentionEvent((event) => {
       if (event.type === 'distracted') {
@@ -489,7 +489,7 @@ function HookOnlyDemo() {
             <br />
             <br />
             <div className="text-green-400">// Handle events</div>
-            aiMonitor.<div className="text-yellow-400">setOnAttentionEvent</div>(event {<div className="text-blue-400">=></div>} {'{'}
+            aiMonitor.<div className="text-yellow-400">setOnAttentionEvent</div>(event <div className="text-blue-400">{'=>'}</div> {'{'}
             <br />
             &nbsp;&nbsp;<div className="text-blue-400">if</div> (event.type === <div className="text-green-400">'distracted'</div>) {'{'}
             <br />

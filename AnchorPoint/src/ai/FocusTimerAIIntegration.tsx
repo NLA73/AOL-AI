@@ -1,8 +1,8 @@
 // Contoh integrasi langsung ke FocusTimer.tsx yang sudah ada
 // File ini menunjukkan perubahan yang perlu dibuat ke FocusTimer.tsx
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { useAttentionMonitor, showNotification } from './index';
+import { useEffect, useState } from 'react';
+import { useAttentionMonitor, showNotification, type AttentionState } from './index';
 
 // Asumsi: Ini adalah wrapper untuk komponen FocusTimer existing
 // Anda bisa menggabungkan kode ini langsung ke FocusTimer.tsx
@@ -202,15 +202,16 @@ export function FocusTimerWithAIIntegration(props: FocusTimerAIIntegrationProps)
   const renderAIStatusOverlay = () => {
     if (!running || phase !== 'focus') return null;
     
-    const statusConfig = {
+    const statusConfig: Record<AttentionState, { color: string; label: string; icon: string }> = {
       focused: { color: 'bg-green-500', label: 'FOKUS', icon: '🎯' },
       distracted: { color: 'bg-red-500', label: 'TERALIHKAN', icon: '⚠️' },
       monitoring: { color: 'bg-blue-500', label: 'MONITORING', icon: '🔍' },
       monitoring_no_camera: { color: 'bg-yellow-500', label: 'NO CAMERA', icon: '📱' },
+      idle: { color: 'bg-gray-500', label: 'IDLE', icon: '⏸️' },
+      error: { color: 'bg-red-700', label: 'ERROR', icon: '❌' },
     };
-    
-    const config = statusConfig[attentionMonitor.attentionState] || 
-                   { color: 'bg-gray-500', label: 'IDLE', icon: '⏸️' };
+
+    const config = statusConfig[attentionMonitor.attentionState];
     
     return (
       <div className="absolute top-4 left-4 z-50">

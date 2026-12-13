@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAttentionMonitor } from './useAttentionMonitor';
 import { AttentionNotification, showNotification } from './AttentionNotification';
 import type { AttentionEvent, SessionSummary } from './attentionTypes';

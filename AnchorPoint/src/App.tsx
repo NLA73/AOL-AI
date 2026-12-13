@@ -1746,6 +1746,7 @@ function MainApp() {
     selectedTaskId,
     customMinutes,
     customBreakMinutes,
+    isPopupView,
     broadcastTimerAction,
     flushTelemetry,
   ]);
