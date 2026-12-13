@@ -1,10 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import AuthModal from "./AuthModal";
 import {
   buildFocusChartFromSamples,
   buildInsightsFromSamples,
   type AiAnalysisSample,
 } from "./ai/focusTelemetry";
 import { useFocusTelemetryLoop } from "./ai/useFocusTelemetryLoop";
+import {
+  AUTH_SESSION_STORAGE_KEY,
+  authLogout,
+  createTaskApi,
+  deleteTaskApi,
+  fetchInsightsApi,
+  fetchMe,
+  fetchSettingsApi,
+  fetchTasks,
+  isUuid,
+  loadStoredSessionAsync,
+  patchSettingsApi,
+  patchTaskApi,
+  persistSession,
+  postTelemetryBatch,
+  putSettingsApi,
+  readStoredSession,
+  replaceTaskApi,
+  subscribeAuthSession,
+  type AuthSession,
+  type ProfileResponse,
+  type TelemetrySamplePayload,
+} from "./lib/api";
 import {
   createNudgeEngineState,
   evaluateNudge,
@@ -34,7 +65,7 @@ import Settings, {
   DEFAULT_SETTINGS as DEFAULT_SETTINGS_DATA,
   type SettingsData,
 } from "./Settings";
-import { type NavKey } from "./Shell";
+import { AuthBarProvider, type AuthBarContextValue, type NavKey } from "./Shell";
 import TodoList, {
   INITIAL_TODO_TASKS,
   computeEndTime,
@@ -509,6 +540,27 @@ function MainApp() {
 
   const [facePresent, setFacePresent] = useState(false);
   const [insightRange, setInsightRange] = useState<InsightRange>("week");
+  const [authSession, setAuthSession] = useState<AuthSession | null>(
+    readStoredSession,
+  );
+  const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [remoteInsights, setRemoteInsights] = useState<InsightsData | null>(
+    null,
+  );
+  const pendingTelemetryRef = useRef<TelemetrySamplePayload[]>([]);
+  const focusSessionIdRef = useRef<string>(`sess-${Date.now()}`);
+  const flushingTelemetryRef = useRef(false);
+  const isAuthenticated = Boolean(authSession?.access_token);
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
+  const insightRangeRef = useRef<InsightRange>(insightRange);
+  insightRangeRef.current = insightRange;
+  const activeTaskIdRef = useRef<string | null>(null);
+  const timerModeRef = useRef<TimerMode>(timerMode);
+  timerModeRef.current = timerMode;
+
   const sensitivity = settingsData.attentionCheck.sensitivity;
   // Relaxed = butuh lebih lama & lebih parah; Sensitive = sebaliknya.
   const driftFactor =
@@ -525,6 +577,138 @@ function MainApp() {
     return () => window.removeEventListener("pointerdown", unlockAlerts);
   }, []);
 
+  // Hydrate and subscribe to auth session changes across tabs/extension views
+  useEffect(() => {
+    let active = true;
+    void loadStoredSessionAsync().then((loaded) => {
+      if (active && loaded) {
+        setAuthSession(loaded);
+      }
+    });
+    const unsubscribe = subscribeAuthSession((next) => {
+      setAuthSession(next);
+      if (!next) {
+        setProfile(null);
+        setRemoteInsights(null);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const refreshCloudInsights = useCallback(async (range: InsightRange) => {
+    if (!isAuthenticatedRef.current) return;
+    try {
+      const next = await fetchInsightsApi(range);
+      setRemoteInsights(next);
+    } catch (err) {
+      console.warn("[api] failed to load cloud insights:", err);
+    }
+  }, []);
+
+  const flushTelemetry = useCallback(async () => {
+    if (!isAuthenticatedRef.current || flushingTelemetryRef.current) return;
+    if (pendingTelemetryRef.current.length === 0) return;
+
+    const batch = pendingTelemetryRef.current.splice(0, 500);
+    flushingTelemetryRef.current = true;
+    try {
+      const res = await postTelemetryBatch(batch);
+      if (res.inserted > 0) {
+        void refreshCloudInsights(insightRangeRef.current);
+      }
+    } catch (err) {
+      // Re-queue failed batch (bounded to avoid unbounded memory growth)
+      pendingTelemetryRef.current = [
+        ...batch,
+        ...pendingTelemetryRef.current,
+      ].slice(-500);
+      console.warn("[api] failed to sync telemetry batch:", err);
+    } finally {
+      flushingTelemetryRef.current = false;
+    }
+  }, [refreshCloudInsights]);
+
+  const syncFromBackend = useCallback(async () => {
+    if (!isAuthenticatedRef.current) return;
+    setCloudSyncing(true);
+    try {
+      const [meRes, settingsRes, tasksRes, insightsRes] =
+        await Promise.allSettled([
+          fetchMe(),
+          fetchSettingsApi(),
+          fetchTasks(),
+          fetchInsightsApi(insightRangeRef.current),
+        ]);
+
+      if (meRes.status === "fulfilled") {
+        setProfile(meRes.value);
+      }
+
+      if (settingsRes.status === "fulfilled") {
+        const remoteSettings = settingsRes.value;
+        setSettingsData(remoteSettings);
+        setSettings((prev) => ({
+          ...prev,
+          attentionCheck: remoteSettings.attentionCheck.useCamera,
+          fiveSecondPause: remoteSettings.distractingSites.pauseBeforeOpening,
+          pauseOnDistractingSites:
+            remoteSettings.distractingSites.pauseBeforeOpening,
+        }));
+      }
+
+      if (tasksRes.status === "fulfilled") {
+        setTasks(tasksRes.value);
+      }
+
+      if (insightsRes.status === "fulfilled") {
+        setRemoteInsights(insightsRes.value);
+      }
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void syncFromBackend();
+  }, [isAuthenticated, syncFromBackend]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void refreshCloudInsights(insightRange);
+  }, [isAuthenticated, insightRange, refreshCloudInsights]);
+
+  // Flush pending telemetry when leaving focus phase or closing the tab
+  useEffect(() => {
+    if (!timerRunning || timerPhase !== "focus") {
+      void flushTelemetry();
+    } else {
+      focusSessionIdRef.current = `sess-${Date.now()}`;
+    }
+  }, [timerRunning, timerPhase, flushTelemetry]);
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      void flushTelemetry();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      void flushTelemetry();
+    };
+  }, [flushTelemetry]);
+
+  const handleSignOut = useCallback(() => {
+    void flushTelemetry().finally(() => {
+      void authLogout();
+      setProfile(null);
+      setRemoteInsights(null);
+    });
+  }, [flushTelemetry]);
+
   useFocusTelemetryLoop({
     enabled: !isPopupView && timerRunning && timerPhase === "focus",
     minFocusScore:
@@ -536,6 +720,21 @@ function MainApp() {
     onSample: (sample) => {
       setAiSamples((prev) => [...prev.slice(-500), sample]);
       nudgeSampleRef.current(sample);
+
+      if (isAuthenticatedRef.current) {
+        const currentTaskId =
+          timerModeRef.current === "task" && isUuid(activeTaskIdRef.current)
+            ? activeTaskIdRef.current
+            : null;
+        pendingTelemetryRef.current.push({
+          ...sample,
+          session_id: focusSessionIdRef.current,
+          task_id: currentTaskId,
+        });
+        if (pendingTelemetryRef.current.length >= 6) {
+          void flushTelemetry();
+        }
+      }
     },
   });
 
@@ -568,6 +767,7 @@ function MainApp() {
       null
     );
   }, [tasks, selectedTaskId]);
+  activeTaskIdRef.current = activeTask?.id ?? null;
 
   const currentTaskAtNow = useMemo(() => {
     const y = now.getFullYear();
@@ -902,6 +1102,16 @@ function MainApp() {
           // ignore
         }
       }
+      if (e.key === AUTH_SESSION_STORAGE_KEY) {
+        try {
+          const nextSession = e.newValue
+            ? (JSON.parse(e.newValue) as AuthSession)
+            : null;
+          setAuthSession(nextSession);
+        } catch {
+          // ignore
+        }
+      }
     };
 
     const onChromeStorageChanged = (
@@ -945,6 +1155,12 @@ function MainApp() {
           nudgeAction.action,
           nudgeAction.host,
         );
+      }
+      if (changes[AUTH_SESSION_STORAGE_KEY]) {
+        const nextAuth = changes[AUTH_SESSION_STORAGE_KEY].newValue as
+          | AuthSession
+          | undefined;
+        persistSession(nextAuth ?? null);
       }
     };
 
@@ -1387,10 +1603,16 @@ function MainApp() {
       setTasks((prev) =>
         prev.map((t) => (t.id === activeTask.id ? { ...t, done: true } : t)),
       );
+      if (isAuthenticatedRef.current && isUuid(activeTask.id)) {
+        void patchTaskApi(activeTask.id, { done: true }).catch((err) => {
+          console.warn("[api] failed to mark completed task:", err);
+        });
+      }
       setStatusNote(`Task "${activeTask.title}" completed!`);
     } else {
       setStatusNote("Focus session complete.");
     }
+    void flushTelemetry();
 
     broadcastTimerAction({
       timerMode,
@@ -1411,6 +1633,7 @@ function MainApp() {
     customMinutes,
     customBreakMinutes,
     broadcastTimerAction,
+    flushTelemetry,
   ]);
 
   // ---------------------------------------------------------------- nudges
@@ -1746,6 +1969,13 @@ function MainApp() {
           ...prev,
           attentionCheck: { ...prev.attentionCheck, useCamera: nextValue },
         }));
+        if (isAuthenticatedRef.current) {
+          void patchSettingsApi({
+            attentionCheck: { useCamera: nextValue },
+          }).catch((err) => {
+            console.warn("[api] failed to sync attentionCheck setting:", err);
+          });
+        }
       } else if (key === "fiveSecondPause") {
         setSettingsData((prev) => ({
           ...prev,
@@ -1754,6 +1984,13 @@ function MainApp() {
             pauseBeforeOpening: nextValue,
           },
         }));
+        if (isAuthenticatedRef.current) {
+          void patchSettingsApi({
+            distractingSites: { pauseBeforeOpening: nextValue },
+          }).catch((err) => {
+            console.warn("[api] failed to sync distractingSites setting:", err);
+          });
+        }
       }
     },
     [],
@@ -1767,6 +2004,25 @@ function MainApp() {
       fiveSecondPause: next.distractingSites.pauseBeforeOpening,
       pauseOnDistractingSites: next.distractingSites.pauseBeforeOpening,
     }));
+
+    if (isAuthenticatedRef.current) {
+      void putSettingsApi(next)
+        .then((saved) => {
+          setSettingsData(saved);
+          setProfile((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  name: saved.user.name,
+                  initial: saved.user.initial,
+                }
+              : prev,
+          );
+        })
+        .catch((err) => {
+          console.warn("[api] failed to save settings:", err);
+        });
+    }
   }, []);
 
   const aiChart = useMemo(
@@ -1774,9 +2030,33 @@ function MainApp() {
     [aiSamples],
   );
 
-  const insightsData: InsightsData = useMemo(
+  const localInsightsData: InsightsData = useMemo(
     () => buildInsightsFromSamples(aiSamples, insightRange),
     [aiSamples, insightRange],
+  );
+
+  const insightsData: InsightsData = useMemo(
+    () =>
+      isAuthenticated && remoteInsights ? remoteInsights : localInsightsData,
+    [isAuthenticated, remoteInsights, localInsightsData],
+  );
+
+  const authBarValue: AuthBarContextValue = useMemo(
+    () => ({
+      isAuthenticated,
+      email: profile?.email ?? authSession?.user?.email ?? null,
+      planTier: profile?.plan_tier ?? null,
+      syncing: cloudSyncing,
+      onOpenAuth: () => setAuthModalOpen(true),
+      onSignOut: handleSignOut,
+    }),
+    [
+      isAuthenticated,
+      profile,
+      authSession,
+      cloudSyncing,
+      handleSignOut,
+    ],
   );
 
   const dashboardData: DashboardData = useMemo(() => {
@@ -1829,6 +2109,91 @@ function MainApp() {
     };
   }, [tasks, timerRunning, settings, activeUser, aiChart]);
 
+  const handleCreateTask = useCallback((newTask: TodoTaskItem) => {
+    const normalized: TodoTaskItem = {
+      ...newTask,
+      endTime:
+        newTask.endTime ||
+        computeEndTime(newTask.startTime, newTask.focusMinutes),
+    };
+    setTasks((prev) => [...prev, normalized]);
+
+    if (isAuthenticatedRef.current) {
+      void createTaskApi(normalized)
+        .then((created) => {
+          setTasks((prev) =>
+            prev.map((t) => (t.id === normalized.id ? created : t)),
+          );
+        })
+        .catch((err) => {
+          console.warn("[api] failed to create task:", err);
+        });
+    }
+  }, []);
+
+  const handleUpdateTask = useCallback((updatedTask: TodoTaskItem) => {
+    const normalized: TodoTaskItem = {
+      ...updatedTask,
+      endTime:
+        updatedTask.endTime ||
+        computeEndTime(updatedTask.startTime, updatedTask.focusMinutes),
+    };
+    setTasks((prev) =>
+      prev.map((t) => (t.id === normalized.id ? normalized : t)),
+    );
+
+    if (isAuthenticatedRef.current) {
+      if (isUuid(normalized.id)) {
+        const { id, ...body } = normalized;
+        void replaceTaskApi(id, body)
+          .then((saved) => {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === saved.id ? saved : t)),
+            );
+          })
+          .catch((err) => {
+            console.warn("[api] failed to update task:", err);
+          });
+      } else {
+        void createTaskApi(normalized)
+          .then((created) => {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === normalized.id ? created : t)),
+            );
+          })
+          .catch((err) => {
+            console.warn("[api] failed to sync local task:", err);
+          });
+      }
+    }
+  }, []);
+
+  const handleToggleTaskDone = useCallback((taskId: string) => {
+    let nextDone: boolean | undefined;
+    setTasks((prev) =>
+      prev.map((t) => {
+        if (t.id !== taskId) return t;
+        nextDone = !t.done;
+        return { ...t, done: nextDone };
+      }),
+    );
+
+    if (isAuthenticatedRef.current && isUuid(taskId) && nextDone !== undefined) {
+      void patchTaskApi(taskId, { done: nextDone }).catch((err) => {
+        console.warn("[api] failed to toggle task done:", err);
+      });
+    }
+  }, []);
+
+  const handleRemoveTask = useCallback((taskId: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    if (isAuthenticatedRef.current && isUuid(taskId)) {
+      void deleteTaskApi(taskId).catch((err) => {
+        console.warn("[api] failed to delete task:", err);
+      });
+    }
+  }, []);
+
   if (isPopupView) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#050a0b] p-2">
@@ -1879,8 +2244,10 @@ function MainApp() {
     );
   }
 
+  let fullPageView: ReactNode;
+
   if (activeNav === "todo") {
-    return (
+    fullPageView = (
       <TodoList
         user={activeUser}
         tasks={tasks}
@@ -1889,43 +2256,18 @@ function MainApp() {
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
         onNavigate={handleNavigate}
-        onCreateTask={(newTask) => {
-          const normalized: TodoTaskItem = {
-            ...newTask,
-            endTime:
-              newTask.endTime ||
-              computeEndTime(newTask.startTime, newTask.focusMinutes),
-          };
-          setTasks((prev) => [...prev, normalized]);
-        }}
-        onUpdateTask={(updatedTask) => {
-          const normalized: TodoTaskItem = {
-            ...updatedTask,
-            endTime:
-              updatedTask.endTime ||
-              computeEndTime(updatedTask.startTime, updatedTask.focusMinutes),
-          };
-          setTasks((prev) =>
-            prev.map((t) => (t.id === normalized.id ? normalized : t)),
-          );
-        }}
-        onToggleDone={(taskId) => {
-          setTasks((prev) =>
-            prev.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t)),
-          );
-        }}
-        onRemoveTask={(taskId) => {
-          setTasks((prev) => prev.filter((t) => t.id !== taskId));
-        }}
+        onSignOut={handleSignOut}
+        onCreateTask={handleCreateTask}
+        onUpdateTask={handleUpdateTask}
+        onToggleDone={handleToggleTaskDone}
+        onRemoveTask={handleRemoveTask}
         onStartTask={handleStartTaskSession}
         filter={todoFilter}
         onFilterChange={setTodoFilter}
       />
     );
-  }
-
-  if (activeNav === "timer") {
-    return (
+  } else if (activeNav === "timer") {
+    fullPageView = (
       <FocusTimer
         user={activeUser}
         tasks={tasks}
@@ -1948,6 +2290,7 @@ function MainApp() {
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
         onNavigate={handleNavigate}
+        onSignOut={handleSignOut}
         onModeChange={(nextMode) => {
           if (timerRunning || timerLocked) return;
           const nextMins =
@@ -2035,10 +2378,8 @@ function MainApp() {
         onCompleteSession={handleCompleteSession}
       />
     );
-  }
-
-  if (activeNav === "settings") {
-    return (
+  } else if (activeNav === "settings") {
+    fullPageView = (
       <Settings
         data={settingsData}
         activeNav={activeNav}
@@ -2048,10 +2389,8 @@ function MainApp() {
         onSave={handleSaveSettingsData}
       />
     );
-  }
-
-  if (activeNav === "insights") {
-    return (
+  } else if (activeNav === "insights") {
+    fullPageView = (
       <Insights
         user={activeUser}
         data={insightsData}
@@ -2063,42 +2402,50 @@ function MainApp() {
         onDeviceNote={dashboardData.onDeviceNote}
       />
     );
+  } else {
+    fullPageView = (
+      <Dashboard
+        data={dashboardData}
+        todoTasks={tasks}
+        peakHours={insightsData.seriesByRange}
+        activeNav={activeNav}
+        menuOpen={menuOpen}
+        timerRunning={timerRunning}
+        timerLocked={timerLocked}
+        timerRemainingSeconds={remainingSeconds}
+        activeSessionTask={timerMode === "task" ? activeTask : null}
+        onMenuToggle={setMenuOpen}
+        onNavigate={handleNavigate}
+        onSignOut={handleSignOut}
+        onStartFocus={handleDashboardStartFocus}
+        onResetTimer={handleResetTimer}
+        onOpenTodo={(filter) => {
+          setTodoFilter(filter);
+          handleNavigate("todo");
+        }}
+        onTaskAction={(taskId) => {
+          const candidate =
+            tasks.find((t) => t.id === taskId && !t.done) ??
+            tasks.find((t) => !t.done);
+          if (candidate) {
+            handleStartTaskSession(candidate);
+          } else {
+            handleNavigate("timer");
+          }
+        }}
+      />
+    );
   }
 
   return (
-    <Dashboard
-      data={dashboardData}
-      todoTasks={tasks}
-      peakHours={{
-        day: buildInsightsFromSamples(aiSamples, "day").seriesByRange.day,
-        week: buildInsightsFromSamples(aiSamples, "week").seriesByRange.week,
-        month: buildInsightsFromSamples(aiSamples, "month").seriesByRange.month,
-      }}
-      activeNav={activeNav}
-      menuOpen={menuOpen}
-      timerRunning={timerRunning}
-      timerLocked={timerLocked}
-      timerRemainingSeconds={remainingSeconds}
-      activeSessionTask={timerMode === "task" ? activeTask : null}
-      onMenuToggle={setMenuOpen}
-      onNavigate={handleNavigate}
-      onStartFocus={handleDashboardStartFocus}
-      onResetTimer={handleResetTimer}
-      onOpenTodo={(filter) => {
-        setTodoFilter(filter);
-        handleNavigate("todo");
-      }}
-      onTaskAction={(taskId) => {
-        const candidate =
-          tasks.find((t) => t.id === taskId && !t.done) ??
-          tasks.find((t) => !t.done);
-        if (candidate) {
-          handleStartTaskSession(candidate);
-        } else {
-          handleNavigate("timer");
-        }
-      }}
-    />
+    <AuthBarProvider value={authBarValue}>
+      {fullPageView}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={() => void syncFromBackend()}
+      />
+    </AuthBarProvider>
   );
 }
 
