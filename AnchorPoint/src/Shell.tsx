@@ -1,6 +1,35 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import logo from "./assets/Logo&name.png";
+
+export interface AuthBarContextValue {
+  isAuthenticated: boolean;
+  email: string | null;
+  planTier: "free" | "pro" | null;
+  syncing: boolean;
+  onOpenAuth: () => void;
+  onSignOut: () => void;
+}
+
+const AuthBarContext = createContext<AuthBarContextValue | null>(null);
+
+export function AuthBarProvider({
+  value,
+  children,
+}: {
+  value: AuthBarContextValue;
+  children: ReactNode;
+}) {
+  return (
+    <AuthBarContext.Provider value={value}>{children}</AuthBarContext.Provider>
+  );
+}
 
 export type NavKey = "home" | "todo" | "timer" | "insights" | "settings";
 
@@ -156,14 +185,18 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function AppShell({
   title,
+  user,
   activeNav,
   menuOpen,
   onMenuToggle,
   onNavigate,
+  onSignOut,
   onDeviceNote,
   children,
 }: ShellProps) {
   const [innerOpen, setInnerOpen] = useState(false);
+  const authBar = useContext(AuthBarContext);
+  const resolvedSignOut = onSignOut ?? authBar?.onSignOut;
 
   const open = menuOpen ?? innerOpen;
 
@@ -288,6 +321,57 @@ export function AppShell({
               <h1 className="flex flex-1 items-center gap-2 text-[0.8125rem] font-semibold">
                 <Dot /> {title}
               </h1>
+
+              {authBar && (
+                <div className="flex items-center gap-2">
+                  {authBar.isAuthenticated ? (
+                    <>
+                      <span
+                        title={authBar.email ?? user.name}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-2.5 py-0.5 text-[0.5625rem] text-zinc-200"
+                      >
+                        <span className="grid size-4 place-items-center rounded-full bg-accent/20 text-[0.5rem] font-semibold text-accent">
+                          {user.initial}
+                        </span>
+                        <span className="max-w-28 truncate">{user.name}</span>
+                        {authBar.planTier && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.25 text-[0.4688rem] font-semibold uppercase ${
+                              authBar.planTier === "pro"
+                                ? "bg-amber-400/20 text-amber-300"
+                                : "bg-white/10 text-zinc-300"
+                            }`}
+                          >
+                            {authBar.planTier}
+                          </span>
+                        )}
+                      </span>
+                      {authBar.syncing && (
+                        <span className="text-[0.5rem] text-accent">
+                          Syncing…
+                        </span>
+                      )}
+                      {resolvedSignOut && (
+                        <button
+                          type="button"
+                          onClick={resolvedSignOut}
+                          className={`cursor-pointer rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[0.5625rem] font-semibold text-zinc-300 hover:border-rose-400/40 hover:bg-rose-500/12 hover:text-rose-200 ${SMOOTH_TRANSITION}`}
+                        >
+                          Sign out
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={authBar.onOpenAuth}
+                      className={`cursor-pointer rounded-full border border-accent/45 bg-accent/15 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/25 ${SMOOTH_TRANSITION}`}
+                    >
+                      Sign in · Cloud Sync
+                    </button>
+                  )}
+                </div>
+              )}
             </header>
           </div>
 
