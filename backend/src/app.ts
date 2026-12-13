@@ -70,8 +70,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.set("trust proxy", 1);
 
   // Security headers
+  const helmetMiddleware = (
+    typeof helmet === "function"
+      ? helmet
+      : (helmet as unknown as { default: unknown }).default
+  ) as (options?: Record<string, unknown>) => express.RequestHandler;
+
   app.use(
-    helmet({
+    helmetMiddleware({
       crossOriginResourcePolicy: { policy: "cross-origin" },
     }),
   );
