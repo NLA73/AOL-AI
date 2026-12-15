@@ -533,6 +533,24 @@ export function useAttentionMonitor(
 
     const now = Date.now();
     const cfg = configRef.current;
+
+    // User sedang di tab lain / aplikasi lain yang bukan distraksi (Docs, materi belajar,
+    // aplikasi produktif). Frame kamera dari halaman yang tidak aktif tidak bisa diandalkan
+    // dan berpindah ke konten produktif bukan gangguan, jadi jangan beri warning.
+    const pageInactive =
+      document.hidden ||
+      (typeof document.hasFocus === "function" && !document.hasFocus());
+    if (pageInactive && !liveMetricsRef.current.isActiveTabDistracting) {
+      noFaceStartRef.current = 0;
+      headPoseStartRef.current = 0;
+      drowsinessStartRef.current = 0;
+      if (attentionStateRef.current !== "focused") {
+        updateAttentionState("focused");
+        liveMetricsRef.current.lastReason = null;
+      }
+      return;
+    }
+
     const rawPerfNow = performance.now();
     const detectTs =
       rawPerfNow > lastVideoTimestampRef.current

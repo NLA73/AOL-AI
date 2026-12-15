@@ -811,11 +811,19 @@ function MainApp() {
         );
       }
 
+      // Pindah ke tab/aplikasi lain yang bukan distraksi (Docs, materi, aplikasi produktif)
+      // tidak dihitung sebagai gangguan: abaikan sinyal kamera saat halaman tidak aktif.
+      const pageInactive =
+        document.hidden ||
+        (typeof document.hasFocus === "function" && !document.hasFocus());
+      const onNonDistractingElsewhere =
+        pageInactive && screenRelevance > 20 && !metrics.isActiveTabDistracting;
+
       const { focusScore, state } = analyzer.fuseSignals({
-        faceDetected: metrics.faceDetected,
+        faceDetected: onNonDistractingElsewhere ? true : metrics.faceDetected,
         cameraGazeScore,
         screenRelevance,
-        cameraEnabled: cameraActive,
+        cameraEnabled: cameraActive && !onNonDistractingElsewhere,
         minFocusScore,
       });
 
