@@ -10,6 +10,8 @@ import { buildInsightsData } from "./insights.engine.js";
 import type { InsightsQuery } from "./telemetry.schemas.js";
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const TELEMETRY_PAGE_SIZE = 1000;
+const TELEMETRY_MAX_ROWS = 50_000;
 
 export interface TelemetrySampleRow {
   id: string;
@@ -119,20 +121,31 @@ async function fetchRecentSamples(
   nowMs: number,
 ): Promise<StoredTelemetrySample[]> {
   const cutoffMs = nowMs - THIRTY_DAYS_MS;
+  const rows: TelemetrySampleRow[] = [];
 
-  const { data, error } = await userClient
-    .from("telemetry_samples")
-    .select(TELEMETRY_SELECT_COLUMNS)
-    .eq("user_id", userId)
-    .gte("sample_timestamp", cutoffMs)
-    .order("sample_timestamp", { ascending: true })
-    .returns<TelemetrySampleRow[]>();
+  for (let from = 0; from < TELEMETRY_MAX_ROWS; from += TELEMETRY_PAGE_SIZE) {
+    const to = from + TELEMETRY_PAGE_SIZE - 1;
+    const { data, error } = await userClient
+      .from("telemetry_samples")
+      .select(TELEMETRY_SELECT_COLUMNS)
+      .eq("user_id", userId)
+      .gte("sample_timestamp", cutoffMs)
+      .order("sample_timestamp", { ascending: true })
+      .range(from, to)
+      .returns<TelemetrySampleRow[]>();
 
-  if (error) {
-    throw mapSupabaseError(error, "Failed to query telemetry samples");
+    if (error) {
+      throw mapSupabaseError(error, "Failed to query telemetry samples");
+    }
+
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < TELEMETRY_PAGE_SIZE) {
+      break;
+    }
   }
 
-  return (data ?? []).map(rowToStoredSample);
+  return rows.map(rowToStoredSample);
 }
 
 export async function getInsightsForUser(

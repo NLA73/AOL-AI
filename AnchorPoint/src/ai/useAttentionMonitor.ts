@@ -25,6 +25,9 @@ export const DEFAULT_ATTENTION_CONFIG: AttentionConfig = {
   eyeAspectRatioThreshold: 0.2,
   notificationCooldownMs: 10000,
   maxBlinkDurationMs: 1000,
+  enableAudio: true,
+  enableNotifications: true,
+  windowBlurGraceMs: 1500,
 };
 
 export const DISTRACTION_REASON_LABELS: Record<DistractionReason, string> = {
@@ -199,6 +202,8 @@ export function useAttentionMonitor(
   const headPoseStartRef = useRef<number>(0);
   const drowsinessStartRef = useRef<number>(0);
   const lastNotificationTimeRef = useRef<number>(0);
+  const lastVideoTimestampRef = useRef<number>(0);
+  const blurTimerRef = useRef<number | null>(null);
 
   // Ref metrik real-time untuk integrasi telemetri & preview
   const liveMetricsRef = useRef<LiveAttentionMetrics>({
@@ -289,8 +294,12 @@ export function useAttentionMonitor(
         },
       });
 
-      audioNotificationRef.current.playBeep();
-      onNotificationRef.current(message, "warning", reason);
+      if (cfg.enableAudio !== false) {
+        audioNotificationRef.current.playBeep();
+      }
+      if (cfg.enableNotifications !== false) {
+        onNotificationRef.current(message, "warning", reason);
+      }
     },
     [updateAttentionState],
   );
@@ -305,18 +314,37 @@ export function useAttentionMonitor(
       );
 
       const vision = await FilesetResolver.forVisionTasks(wasmDir);
-      faceLandmarkerRef.current = await FaceLandmarker.createFromOptions(
-        vision,
-        {
-          baseOptions: {
-            modelAssetPath: modelPath,
-            delegate: "GPU",
+      try {
+        faceLandmarkerRef.current = await FaceLandmarker.createFromOptions(
+          vision,
+          {
+            baseOptions: {
+              modelAssetPath: modelPath,
+              delegate: "GPU",
+            },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            outputFaceBlendshapes: true,
           },
-          runningMode: "VIDEO",
-          numFaces: 1,
-          outputFaceBlendshapes: true,
-        },
-      );
+        );
+      } catch (gpuErr) {
+        console.warn(
+          "[AttentionMonitor] GPU delegate gagal, fallback ke CPU:",
+          gpuErr,
+        );
+        faceLandmarkerRef.current = await FaceLandmarker.createFromOptions(
+          vision,
+          {
+            baseOptions: {
+              modelAssetPath: modelPath,
+              delegate: "CPU",
+            },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            outputFaceBlendshapes: true,
+          },
+        );
+      }
       return true;
     } catch (err) {
       console.error("[AttentionMonitor] Gagal inisialisasi FaceLandmarker:", err);
@@ -420,11 +448,30 @@ export function useAttentionMonitor(
     if (!video || !faceLandmarker || cameraStatusRef.current !== "active") {
       return;
     }
-    if (video.readyState < 2) return;
+    if (
+      video.readyState < 2 ||
+      video.videoWidth === 0 ||
+      video.videoHeight === 0
+    ) {
+      return;
+    }
 
     const now = Date.now();
     const cfg = configRef.current;
-    const results = faceLandmarker.detectForVideo(video, performance.now());
+    const rawPerfNow = performance.now();
+    const detectTs =
+      rawPerfNow > lastVideoTimestampRef.current
+        ? rawPerfNow
+        : lastVideoTimestampRef.current + 1;
+    lastVideoTimestampRef.current = detectTs;
+
+    let results;
+    try {
+      results = faceLandmarker.detectForVideo(video, detectTs);
+    } catch (err) {
+      console.warn("[AttentionMonitor] Gagal mendeteksi frame kamera:", err);
+      return;
+    }
 
     // 1. Cek keberadaan wajah (buffer > 4 detik)
     if (!results.faceLandmarks || results.faceLandmarks.length === 0) {
@@ -521,6 +568,10 @@ export function useAttentionMonitor(
       window.clearInterval(detectionIntervalRef.current);
       detectionIntervalRef.current = null;
     }
+    if (blurTimerRef.current !== null) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = null;
+    }
 
     stopCamera();
     noFaceStartRef.current = 0;
@@ -585,9 +636,35 @@ export function useAttentionMonitor(
 
   // Multi-signal tab switching & window blur selama sesi timer berjalan
   useEffect(() => {
+    const clearPendingBlur = () => {
+      if (blurTimerRef.current !== null) {
+        window.clearTimeout(blurTimerRef.current);
+        blurTimerRef.current = null;
+      }
+    };
+
+    const isExtensionViewFocused = (): boolean => {
+      try {
+        if (
+          typeof chrome !== "undefined" &&
+          chrome.extension &&
+          typeof chrome.extension.getViews === "function"
+        ) {
+          const views = chrome.extension.getViews();
+          return views.some(
+            (v) => v !== window && Boolean(v.document?.hasFocus?.()),
+          );
+        }
+      } catch {
+        // ignore extension view inspection errors
+      }
+      return false;
+    };
+
     const onVisibilityChange = () => {
       if (!isMonitoringRef.current) return;
       if (document.hidden) {
+        clearPendingBlur();
         triggerDistraction(
           "tab_switch",
           "Fokus teralihkan! Kembali ke sesi belajarmu. (Pindah Tab)",
@@ -599,13 +676,26 @@ export function useAttentionMonitor(
 
     const onWindowBlur = () => {
       if (!isMonitoringRef.current) return;
-      triggerDistraction(
-        "window_blur",
-        "Fokus teralihkan! Kembali ke sesi belajarmu. (Beralih Aplikasi)",
-      );
+      if (cameraStatusRef.current === "requesting") return;
+      clearPendingBlur();
+
+      const graceMs = Math.max(0, configRef.current.windowBlurGraceMs ?? 1500);
+      blurTimerRef.current = window.setTimeout(() => {
+        blurTimerRef.current = null;
+        if (!isMonitoringRef.current) return;
+        if (document.hasFocus() || document.hidden) return;
+        if (cameraStatusRef.current === "requesting") return;
+        if (isExtensionViewFocused()) return;
+
+        triggerDistraction(
+          "window_blur",
+          "Fokus teralihkan! Kembali ke sesi belajarmu. (Beralih Aplikasi)",
+        );
+      }, graceMs);
     };
 
     const onWindowFocus = () => {
+      clearPendingBlur();
       if (!isMonitoringRef.current) return;
       if (cameraStatusRef.current !== "active") {
         updateAttentionState("focused");
@@ -616,6 +706,7 @@ export function useAttentionMonitor(
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     return () => {
+      clearPendingBlur();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);

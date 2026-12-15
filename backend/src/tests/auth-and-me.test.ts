@@ -117,4 +117,19 @@ describe("Auth middleware & /api/me profile routes", () => {
     expect(res.body.initial).toBe("A");
     expect(res.body.plan_tier).toBe("free");
   });
+
+  it("POST /api/auth/logout revokes the user's access token server-side", async () => {
+    const { app } = setup();
+
+    const logoutRes = await request(app)
+      .post("/api/auth/logout")
+      .set("Authorization", "Bearer valid-token");
+    expect(logoutRes.status).toBe(204);
+
+    // Token should now be revoked
+    const afterLogout = await request(app)
+      .get("/api/me")
+      .set("Authorization", "Bearer valid-token");
+    expect(afterLogout.status).toBe(401);
+  });
 });

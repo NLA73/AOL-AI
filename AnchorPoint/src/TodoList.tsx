@@ -267,6 +267,71 @@ export const INITIAL_TODO_TASKS: TodoTaskItem[] = [
   },
 ];
 
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MAX_COVER_DATA_URL_LENGTH = 1_000_000;
+const MAX_COVER_WIDTH = 1200;
+const MAX_COVER_HEIGHT = 800;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("Could not read image file."));
+      }
+    };
+    reader.onerror = () => reject(new Error("Could not read image file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Invalid image file."));
+    img.src = src;
+  });
+}
+
+async function compressCoverImage(file: File): Promise<string> {
+  const rawDataUrl = await readFileAsDataUrl(file);
+  if (rawDataUrl.length <= MAX_COVER_DATA_URL_LENGTH) {
+    return rawDataUrl;
+  }
+
+  const img = await loadImageElement(rawDataUrl);
+  const scale = Math.min(
+    1,
+    MAX_COVER_WIDTH / Math.max(1, img.naturalWidth),
+    MAX_COVER_HEIGHT / Math.max(1, img.naturalHeight),
+  );
+  const width = Math.max(1, Math.round(img.naturalWidth * scale));
+  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Image must be 1MB or smaller.");
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+
+  for (const mime of ["image/webp", "image/jpeg"] as const) {
+    for (const quality of [0.82, 0.68, 0.52, 0.38]) {
+      const encoded = canvas.toDataURL(mime, quality);
+      if (encoded.length <= MAX_COVER_DATA_URL_LENGTH) {
+        return encoded;
+      }
+    }
+  }
+
+  throw new Error("Image is too large even after compression. Use an image under 1MB.");
+}
+
 function TaskEditorModal({
   open,
   editingTask,
@@ -357,21 +422,25 @@ function TaskEditorModal({
     if (errorMsg) setErrorMsg("");
   };
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setErrorMsg("Image must be 5MB or smaller.");
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setErrorMsg("Image must be 10MB or smaller.");
+      e.target.value = "";
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setSelectedCover(reader.result);
-        setErrorMsg("");
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressed = await compressCoverImage(file);
+      setSelectedCover(compressed);
+      setErrorMsg("");
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Image must be 1MB or smaller.",
+      );
+    } finally {
+      e.target.value = "";
+    }
   };
 
   const handleSave = () => {
