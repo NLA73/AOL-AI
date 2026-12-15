@@ -255,3 +255,91 @@ export function classifyTabActivity(params: {
     reasonLabel: null,
   };
 }
+
+/**
+ * Mengambil URL & judul tab aktif saat ini:
+ * - Langsung lewat `chrome.tabs.query` jika berjalan di halaman ekstensi
+ * - Melalui bridge `focusGuard` jika berjalan di localhost saat ekstensi terpasang
+ */
+export async function queryActiveTabContext(
+  bridgeActive: boolean,
+): Promise<{ url: string; title: string; canInspect: boolean }> {
+  if (typeof chrome !== "undefined" && chrome.tabs?.query) {
+    try {
+      const tabs = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      const tab = tabs[0];
+      return {
+        url: tab?.url ?? "",
+        title: tab?.title ?? "",
+        canInspect: true,
+      };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (bridgeActive && typeof window !== "undefined") {
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      let settled = false;
+      const timerId = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener("message", onMessage);
+        resolve({ url: "", title: "", canInspect: false });
+      }, 450);
+
+      const onMessage = (event: MessageEvent) => {
+        if (event.source !== window || event.origin !== window.location.origin) {
+          return;
+        }
+        const data = event.data as
+          | {
+              source?: string;
+              type?: string;
+              requestId?: string;
+              ok?: boolean;
+              url?: string;
+              title?: string;
+            }
+          | undefined;
+        if (
+          !data ||
+          data.source !== "anchorpoint-ext" ||
+          data.type !== "ACTIVE_TAB_RESULT" ||
+          data.requestId !== requestId
+        ) {
+          return;
+        }
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timerId);
+        window.removeEventListener("message", onMessage);
+        resolve({
+          url: data.url ?? "",
+          title: data.title ?? "",
+          canInspect: Boolean(data.ok),
+        });
+      };
+
+      window.addEventListener("message", onMessage);
+      window.postMessage(
+        {
+          source: "anchorpoint-app",
+          type: "QUERY_ACTIVE_TAB",
+          requestId,
+        },
+        window.location.origin,
+      );
+    });
+  }
+
+  return {
+    url: typeof window !== "undefined" ? window.location.href : "",
+    title: typeof document !== "undefined" ? document.title : "",
+    canInspect: false,
+  };
+}

@@ -9,6 +9,7 @@ export {
 
 export {
   classifyTabActivity,
+  queryActiveTabContext,
   DEFAULT_PRODUCTIVE_DOMAINS,
   DEFAULT_SOCIAL_DISTRACTING_DOMAINS,
   type TabClassification,

@@ -12,11 +12,12 @@ function buildFocusGuardContentScript(): Plugin {
     },
     async closeBundle() {
       if (!isBuild) return;
+      const outDir = fileURLToPath(new URL("./dist", import.meta.url));
       await viteBuild({
         configFile: false,
         publicDir: false,
         build: {
-          outDir: fileURLToPath(new URL("./dist", import.meta.url)),
+          outDir,
           emptyOutDir: false,
           lib: {
             entry: fileURLToPath(
@@ -25,6 +26,22 @@ function buildFocusGuardContentScript(): Plugin {
             name: "AnchorPointFocusGuard",
             formats: ["iife"],
             fileName: () => "focusGuard.js",
+          },
+        },
+      });
+      await viteBuild({
+        configFile: false,
+        publicDir: false,
+        build: {
+          outDir,
+          emptyOutDir: false,
+          lib: {
+            entry: fileURLToPath(
+              new URL("./src/background/serviceWorker.ts", import.meta.url),
+            ),
+            name: "AnchorPointBackground",
+            formats: ["iife"],
+            fileName: () => "background.js",
           },
         },
       });

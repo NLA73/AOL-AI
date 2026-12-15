@@ -16,7 +16,10 @@ import type {
   SessionSummary,
   StartMonitoringOptions,
 } from "./attentionTypes";
-import { classifyTabActivity } from "./tabClassifier";
+import {
+  classifyTabActivity,
+  queryActiveTabContext,
+} from "./tabClassifier";
 
 export const DEFAULT_ATTENTION_CONFIG: AttentionConfig = {
   detectionFps: 8,
@@ -137,9 +140,23 @@ function calculateEyeAspectRatio(landmarks: NormalizedLandmark[]): number {
   return (earForEye(leftEye) + earForEye(rightEye)) / 2;
 }
 
-function calculateHeadPoseAngles(
+function extractHeadPoseFromResult(
   landmarks: NormalizedLandmark[],
+  matrices?: { data: number[] }[],
 ): { yaw: number; pitch: number } {
+  const mat = matrices?.[0]?.data;
+  if (mat && mat.length >= 12) {
+    // 4x4 transformation matrix dari MediaPipe FaceLandmarker PnP solver
+    const r02 = mat[2];
+    const r12 = mat[6];
+    const r22 = mat[10];
+    const yaw = Math.atan2(r02, r22) * (180 / Math.PI);
+    const pitch = Math.atan2(r12, r22) * (180 / Math.PI);
+    if (Number.isFinite(yaw) && Number.isFinite(pitch)) {
+      return { yaw, pitch };
+    }
+  }
+
   if (landmarks.length <= 263) return { yaw: 0, pitch: 0 };
 
   const leftEye = landmarks[33];
@@ -147,12 +164,10 @@ function calculateHeadPoseAngles(
   const forehead = landmarks[10];
   const chin = landmarks[152];
 
-  // Yaw: 0 deg saat wajah menghadap lurus, membesar saat menoleh kiri/kanan.
   const eyeDx = Math.max(0.01, Math.abs(rightEye.x - leftEye.x));
   const eyeDz = rightEye.z - leftEye.z;
   const yaw = Math.atan2(eyeDz, eyeDx) * (180 / Math.PI);
 
-  // Pitch: positif membesar saat kepala menunduk tajam (mis. melihat HP).
   const faceDy = Math.max(0.01, chin.y - forehead.y);
   const faceDz = chin.z - forehead.z;
   const pitch = Math.atan2(faceDz, faceDy) * (180 / Math.PI);
@@ -207,8 +222,17 @@ export function useAttentionMonitor(
   const lastNotificationTimeRef = useRef<number>(0);
   const lastVideoTimestampRef = useRef<number>(0);
 
-  const canInspectTabs =
+  const hasChromeTabs =
     typeof chrome !== "undefined" && Boolean(chrome.tabs?.query);
+  const [bridgeReady, setBridgeReady] = useState(false);
+  const bridgeReadyRef = useRef(false);
+  const canInspectTabs = hasChromeTabs || bridgeReady;
+  const canInspectTabsRef = useRef(canInspectTabs);
+  canInspectTabsRef.current = canInspectTabs;
+
+  // Kalibrasi baseline netral head-pose agar sudut webcam laptop tidak menyebabkan false-alarm saat mengetik
+  const baselineSamplesRef = useRef<{ yaw: number; pitch: number }[]>([]);
+  const baselinePoseRef = useRef<{ yaw: number; pitch: number } | null>(null);
 
   // Ref metrik real-time untuk integrasi telemetri & preview
   const liveMetricsRef = useRef<LiveAttentionMetrics>({
@@ -307,19 +331,45 @@ export function useAttentionMonitor(
       }
       if (cfg.enableNotifications !== false) {
         onNotificationRef.current(message, "warning", reason);
-        if (
-          typeof document !== "undefined" &&
-          document.hidden &&
-          "Notification" in window &&
-          Notification.permission === "granted"
-        ) {
-          try {
-            new Notification("AnchorPoint · Focus Drifted", {
-              body: message,
-              tag: "anchorpoint-attention",
-            });
-          } catch {
-            // ignore notification errors
+        if (typeof document !== "undefined" && document.hidden) {
+          if (typeof chrome !== "undefined" && chrome.notifications?.create) {
+            try {
+              chrome.notifications.create(
+                `anchorpoint-attn-${now}`,
+                {
+                  type: "basic",
+                  iconUrl: chrome.runtime.getURL("Logo.png"),
+                  title: "AnchorPoint · Focus Drifted",
+                  message,
+                  priority: 2,
+                },
+                () => void chrome.runtime.lastError,
+              );
+            } catch {
+              // ignore notification errors
+            }
+          } else if (bridgeReadyRef.current) {
+            window.postMessage(
+              {
+                source: "anchorpoint-app",
+                type: "NOTIFY",
+                title: "AnchorPoint · Focus Drifted",
+                message,
+              },
+              window.location.origin,
+            );
+          } else if (
+            "Notification" in window &&
+            Notification.permission === "granted"
+          ) {
+            try {
+              new Notification("AnchorPoint · Focus Drifted", {
+                body: message,
+                tag: "anchorpoint-attention",
+              });
+            } catch {
+              // ignore notification errors
+            }
           }
         }
       }
@@ -348,6 +398,7 @@ export function useAttentionMonitor(
             runningMode: "VIDEO",
             numFaces: 1,
             outputFaceBlendshapes: true,
+            outputFacialTransformationMatrixes: true,
           },
         );
       } catch (gpuErr) {
@@ -365,6 +416,7 @@ export function useAttentionMonitor(
             runningMode: "VIDEO",
             numFaces: 1,
             outputFaceBlendshapes: true,
+            outputFacialTransformationMatrixes: true,
           },
         );
       }
@@ -520,7 +572,40 @@ export function useAttentionMonitor(
 
     const landmarks = results.faceLandmarks[0];
     const ear = calculateEyeAspectRatio(landmarks);
-    const headPose = calculateHeadPoseAngles(landmarks);
+    const rawPose = extractHeadPoseFromResult(
+      landmarks,
+      results.facialTransformationMatrixes as { data: number[] }[] | undefined,
+    );
+
+    // Kumpulkan 5 sampel awal saat user menghadap layar untuk kalibrasi sudut kamera netral
+    if (!baselinePoseRef.current) {
+      if (
+        Math.abs(rawPose.yaw) <= 25 &&
+        Math.abs(rawPose.pitch) <= 30 &&
+        baselineSamplesRef.current.length < 5
+      ) {
+        baselineSamplesRef.current.push(rawPose);
+      }
+      if (baselineSamplesRef.current.length >= 5) {
+        const avgYaw =
+          baselineSamplesRef.current.reduce((s, p) => s + p.yaw, 0) /
+          baselineSamplesRef.current.length;
+        const avgPitch =
+          baselineSamplesRef.current.reduce((s, p) => s + p.pitch, 0) /
+          baselineSamplesRef.current.length;
+        baselinePoseRef.current = {
+          yaw: Math.max(-18, Math.min(18, avgYaw)),
+          pitch: Math.max(-20, Math.min(20, avgPitch)),
+        };
+      }
+    }
+
+    const base = baselinePoseRef.current ?? { yaw: 0, pitch: 0 };
+    const headPose = {
+      yaw: rawPose.yaw - base.yaw,
+      pitch: rawPose.pitch - base.pitch,
+    };
+
     liveMetricsRef.current.ear = ear;
     liveMetricsRef.current.headPose = headPose;
 
@@ -584,20 +669,16 @@ export function useAttentionMonitor(
   detectFrameRef.current = detectFrame;
 
   const inspectActiveTab = useCallback(async () => {
-    if (!isMonitoringRef.current || !canInspectTabs) return;
+    if (!isMonitoringRef.current || !canInspectTabsRef.current) return;
 
     try {
-      const tabs = await chrome.tabs.query({
-        active: true,
-        lastFocusedWindow: true,
-      });
-      if (!isMonitoringRef.current) return;
+      const ctx = await queryActiveTabContext(bridgeReadyRef.current);
+      if (!isMonitoringRef.current || !ctx.canInspect) return;
 
-      const tab = tabs[0];
       const cfg = configRef.current;
       const result = classifyTabActivity({
-        url: tab?.url,
-        title: tab?.title,
+        url: ctx.url,
+        title: ctx.title,
         distractingDomains: cfg.distractingDomains,
         productiveDomains: cfg.productiveDomains,
       });
@@ -608,11 +689,10 @@ export function useAttentionMonitor(
 
       if (result.classification === "distracting") {
         const now = Date.now();
+        const confirmMs = Math.min(cfg.distractionBufferMs, 1500);
         if (distractingTabStartRef.current === 0) {
           distractingTabStartRef.current = now;
-        } else if (
-          now - distractingTabStartRef.current >= cfg.distractionBufferMs
-        ) {
+        } else if (now - distractingTabStartRef.current >= confirmMs) {
           const siteLabel = result.reasonLabel ?? "a distracting site";
           triggerDistraction(
             "tab_switch",
@@ -634,7 +714,7 @@ export function useAttentionMonitor(
     } catch {
       // ignore tab query errors
     }
-  }, [canInspectTabs, triggerDistraction, updateAttentionState]);
+  }, [triggerDistraction, updateAttentionState]);
 
   const inspectActiveTabRef = useRef(inspectActiveTab);
   inspectActiveTabRef.current = inspectActiveTab;
@@ -657,6 +737,8 @@ export function useAttentionMonitor(
     headPoseStartRef.current = 0;
     drowsinessStartRef.current = 0;
     distractingTabStartRef.current = 0;
+    baselineSamplesRef.current = [];
+    baselinePoseRef.current = null;
     liveMetricsRef.current.activeTabDomain = null;
     liveMetricsRef.current.isActiveTabDistracting = false;
     updateAttentionState("idle");
@@ -674,9 +756,11 @@ export function useAttentionMonitor(
       sessionTokenRef.current = token;
       isMonitoringRef.current = true;
       sessionStartRef.current = Date.now();
+      baselineSamplesRef.current = [];
+      baselinePoseRef.current = null;
       setError(null);
 
-      if (canInspectTabs && tabCheckIntervalRef.current === null) {
+      if (canInspectTabsRef.current && tabCheckIntervalRef.current === null) {
         tabCheckIntervalRef.current = window.setInterval(() => {
           void inspectActiveTabRef.current();
         }, 1000);
@@ -685,7 +769,7 @@ export function useAttentionMonitor(
       if (!useCamera) {
         updateCameraStatus("idle");
         updateAttentionState("monitoring_no_camera");
-        if (canInspectTabs) void inspectActiveTabRef.current();
+        if (canInspectTabsRef.current) void inspectActiveTabRef.current();
         return;
       }
 
@@ -714,10 +798,9 @@ export function useAttentionMonitor(
         updateAttentionState("monitoring_no_camera");
       }
 
-      if (canInspectTabs) void inspectActiveTabRef.current();
+      if (canInspectTabsRef.current) void inspectActiveTabRef.current();
     },
     [
-      canInspectTabs,
       initializeFaceLandmarker,
       setupCamera,
       stopCamera,
@@ -726,12 +809,44 @@ export function useAttentionMonitor(
     ],
   );
 
+  // Deteksi bridge ekstensi jika dijalankan di localhost
+  useEffect(() => {
+    if (hasChromeTabs || typeof window === "undefined") return;
+
+    const onBridgeMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as { source?: string; type?: string } | undefined;
+      if (data?.source === "anchorpoint-ext" && data.type === "BRIDGE_READY") {
+        bridgeReadyRef.current = true;
+        setBridgeReady(true);
+        if (isMonitoringRef.current && tabCheckIntervalRef.current === null) {
+          tabCheckIntervalRef.current = window.setInterval(() => {
+            void inspectActiveTabRef.current();
+          }, 1000);
+          void inspectActiveTabRef.current();
+        }
+      }
+    };
+
+    window.addEventListener("message", onBridgeMessage);
+    window.postMessage(
+      { source: "anchorpoint-app", type: "PING_BRIDGE" },
+      window.location.origin,
+    );
+
+    return () => {
+      window.removeEventListener("message", onBridgeMessage);
+    };
+  }, [hasChromeTabs]);
+
   // Deteksi tab cerdas: hanya beri warning jika tab yang dibuka adalah media sosial / daftar distraksi.
   // Membuka Google Docs, materi belajar, atau tab produktif lainnya tidak memicu warning.
   useEffect(() => {
     const onVisibilityChange = () => {
       if (!isMonitoringRef.current) return;
-      if (canInspectTabs) {
+      if (canInspectTabsRef.current) {
         void inspectActiveTabRef.current();
         return;
       }
@@ -742,7 +857,7 @@ export function useAttentionMonitor(
 
     const onWindowFocus = () => {
       if (!isMonitoringRef.current) return;
-      if (canInspectTabs) {
+      if (canInspectTabsRef.current) {
         void inspectActiveTabRef.current();
         return;
       }
@@ -772,7 +887,7 @@ export function useAttentionMonitor(
       if (isMonitoringRef.current) void inspectActiveTabRef.current();
     };
 
-    if (canInspectTabs) {
+    if (hasChromeTabs) {
       chrome.tabs.onActivated?.addListener(onTabActivated);
       chrome.tabs.onUpdated?.addListener(onTabUpdated);
       chrome.windows?.onFocusChanged?.addListener(onWindowFocusChanged);
@@ -781,13 +896,13 @@ export function useAttentionMonitor(
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onWindowFocus);
-      if (canInspectTabs) {
+      if (hasChromeTabs) {
         chrome.tabs.onActivated?.removeListener(onTabActivated);
         chrome.tabs.onUpdated?.removeListener(onTabUpdated);
         chrome.windows?.onFocusChanged?.removeListener(onWindowFocusChanged);
       }
     };
-  }, [canInspectTabs, updateAttentionState]);
+  }, [hasChromeTabs, updateAttentionState]);
 
   useEffect(() => {
     return () => {

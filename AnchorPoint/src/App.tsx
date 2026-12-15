@@ -18,6 +18,7 @@ import {
 } from "./ai/AttentionNotification";
 import type { SessionSummary } from "./ai/attentionTypes";
 import { useAttentionMonitor } from "./ai/useAttentionMonitor";
+import { queryActiveTabContext } from "./ai/tabClassifier";
 import { LocalAttentionAnalyzer } from "./ai/visionAndScreenAnalyzer";
 import {
   AUTH_SESSION_STORAGE_KEY,
@@ -776,45 +777,32 @@ function MainApp() {
     const pad2 = (n: number) => String(n).padStart(2, "0");
 
     const sampleTick = async () => {
-      let urlOrDomain = window.location.href;
-      let isTabVisible = document.visibilityState === "visible";
-      let canInspectTab = false;
-
-      try {
-        if (typeof chrome !== "undefined" && chrome.tabs?.query) {
-          canInspectTab = true;
-          const tabs = await chrome.tabs.query({
-            active: true,
-            lastFocusedWindow: true,
-          });
-          if (tabs[0]) {
-            urlOrDomain = tabs[0].url ?? "";
-            isTabVisible = true;
-          }
-        }
-      } catch {
-        // fallback ke context window
-      }
+      const ctx = await queryActiveTabContext(
+        attentionMonitorRef.current.canInspectTabs,
+      );
+      const urlOrDomain = ctx.url;
+      const isTabVisible = ctx.canInspect
+        ? true
+        : document.visibilityState === "visible";
 
       const screenRelevance = analyzer.evaluateScreenRelevance({
         urlOrDomain,
         isTabVisible,
         distractingDomains,
-        canInspectTab,
+        canInspectTab: ctx.canInspect,
       });
 
       const metrics = attentionMonitorRef.current.getLiveMetrics();
       const cameraActive = metrics.cameraStatus === "active";
       let cameraGazeScore = 0;
       if (cameraActive && metrics.faceDetected) {
-        const yawPenalty = Math.min(
-          100,
-          Math.abs(metrics.headPose?.yaw ?? 0) * 2.2,
+        const yawExcess = Math.max(0, Math.abs(metrics.headPose?.yaw ?? 0) - 18);
+        const pitchExcess = Math.max(
+          0,
+          Math.abs(metrics.headPose?.pitch ?? 0) - 18,
         );
-        const pitchPenalty = Math.min(
-          100,
-          Math.abs(metrics.headPose?.pitch ?? 0) * 2.2,
-        );
+        const yawPenalty = Math.min(100, yawExcess * 4);
+        const pitchPenalty = Math.min(100, pitchExcess * 4);
         const drowsyPenalty =
           metrics.ear !== null && metrics.ear < 0.2 ? 60 : 0;
         cameraGazeScore = Math.max(
@@ -997,6 +985,15 @@ function MainApp() {
         );
         if (typeof chrome !== "undefined" && chrome.storage?.local) {
           chrome.storage.local.set({ [STORAGE_KEYS.timer]: payload });
+        } else {
+          window.postMessage(
+            {
+              source: "anchorpoint-app",
+              type: "SYNC_STORAGE",
+              storagePatch: { [STORAGE_KEYS.timer]: payload },
+            },
+            window.location.origin,
+          );
         }
         channelRef.current?.postMessage({
           type: "timer",
@@ -1031,6 +1028,15 @@ function MainApp() {
       window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
       if (typeof chrome !== "undefined" && chrome.storage?.local) {
         chrome.storage.local.set({ [STORAGE_KEYS.tasks]: tasks });
+      } else {
+        window.postMessage(
+          {
+            source: "anchorpoint-app",
+            type: "SYNC_STORAGE",
+            storagePatch: { [STORAGE_KEYS.tasks]: tasks },
+          },
+          window.location.origin,
+        );
       }
       channelRef.current?.postMessage({
         type: "tasks",
@@ -1090,6 +1096,15 @@ function MainApp() {
         chrome.storage.local.set({
           [STORAGE_KEYS.settingsData]: settingsData,
         });
+      } else {
+        window.postMessage(
+          {
+            source: "anchorpoint-app",
+            type: "SYNC_STORAGE",
+            storagePatch: { [STORAGE_KEYS.settingsData]: settingsData },
+          },
+          window.location.origin,
+        );
       }
       channelRef.current?.postMessage({
         type: "settingsData",
@@ -1315,9 +1330,31 @@ function MainApp() {
       setIsPopupView(detectPopupViewport());
     };
 
+    const onBridgeNudgeAction = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) {
+        return;
+      }
+      const data = event.data as
+        | { source?: string; type?: string; payload?: NudgeActionMessage }
+        | undefined;
+      if (
+        data?.source === "anchorpoint-ext" &&
+        data.type === "NUDGE_ACTION" &&
+        data.payload &&
+        typeof data.payload.action === "string"
+      ) {
+        nudgeActionRef.current(
+          data.payload.nudgeId,
+          data.payload.action,
+          data.payload.host,
+        );
+      }
+    };
+
     window.addEventListener("storage", onStorage);
     window.addEventListener("hashchange", onHashChange);
     window.addEventListener("resize", onResize);
+    window.addEventListener("message", onBridgeNudgeAction);
 
     if (typeof chrome !== "undefined" && chrome.storage?.local) {
       chrome.storage.local.get(
@@ -1372,6 +1409,7 @@ function MainApp() {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("message", onBridgeNudgeAction);
       if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
         chrome.storage.onChanged.removeListener(onChromeStorageChanged);
       }

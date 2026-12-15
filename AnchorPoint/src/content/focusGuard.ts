@@ -158,11 +158,130 @@ async function maybeShowSitePause() {
   }
 }
 
+/* -------------------------- localhost <-> ext bridge ---------------------- */
+
+const isLocalAnchorPointHost = () =>
+  location.hostname === "localhost" || location.hostname === "127.0.0.1";
+
+function setupLocalhostBridge() {
+  if (!isLocalAnchorPointHost()) return;
+
+  // Announce presence so AnchorPoint web app knows the extension bridge is active
+  window.postMessage(
+    { source: "anchorpoint-ext", type: "BRIDGE_READY" },
+    window.location.origin,
+  );
+
+  // Push initial localStorage timer/settings/tasks from localhost -> chrome.storage.local
+  const syncFromLocalStorage = () => {
+    try {
+      const patch: Record<string, unknown> = {};
+      for (const k of [KEYS.timer, KEYS.settingsData, KEYS.tasks]) {
+        const raw = window.localStorage.getItem(k);
+        if (raw) patch[k] = JSON.parse(raw);
+      }
+      if (Object.keys(patch).length > 0) {
+        void chrome.runtime.sendMessage({
+          type: "ANCHORPOINT_SYNC_STORAGE",
+          storagePatch: patch,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
+  syncFromLocalStorage();
+
+  window.addEventListener("message", (event: MessageEvent) => {
+    if (event.source !== window || event.origin !== window.location.origin) {
+      return;
+    }
+    const data = event.data as
+      | {
+          source?: string;
+          type?: string;
+          requestId?: string;
+          storagePatch?: Record<string, unknown>;
+          title?: string;
+          message?: string;
+        }
+      | undefined;
+    if (!data || data.source !== "anchorpoint-app") return;
+
+    if (data.type === "PING_BRIDGE") {
+      window.postMessage(
+        { source: "anchorpoint-ext", type: "BRIDGE_READY" },
+        window.location.origin,
+      );
+      syncFromLocalStorage();
+      return;
+    }
+
+    if (data.type === "SYNC_STORAGE" && data.storagePatch) {
+      void chrome.runtime
+        .sendMessage({
+          type: "ANCHORPOINT_SYNC_STORAGE",
+          storagePatch: data.storagePatch,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (data.type === "NOTIFY") {
+      void chrome.runtime
+        .sendMessage({
+          type: "ANCHORPOINT_NOTIFY",
+          title: data.title,
+          message: data.message,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    if (data.type === "QUERY_ACTIVE_TAB" && data.requestId) {
+      chrome.runtime.sendMessage(
+        { type: "ANCHORPOINT_GET_ACTIVE_TAB" },
+        (res?: { ok?: boolean; url?: string; title?: string }) => {
+          void chrome.runtime.lastError;
+          window.postMessage(
+            {
+              source: "anchorpoint-ext",
+              type: "ACTIVE_TAB_RESULT",
+              requestId: data.requestId,
+              ok: Boolean(res?.ok),
+              url: res?.url ?? "",
+              title: res?.title ?? "",
+            },
+            window.location.origin,
+          );
+        },
+      );
+    }
+  });
+
+  // Forward actions clicked on distracting-site overlays back to localhost app
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes[NUDGE_KEYS.action]?.newValue) {
+      window.postMessage(
+        {
+          source: "anchorpoint-ext",
+          type: "NUDGE_ACTION",
+          payload: changes[NUDGE_KEYS.action].newValue,
+        },
+        window.location.origin,
+      );
+    }
+  });
+}
+
 /* --------------------------------- wiring --------------------------------- */
 
 log(`content script loaded on ${location.hostname}`);
 
 try {
+  setupLocalhostBridge();
+
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
 
