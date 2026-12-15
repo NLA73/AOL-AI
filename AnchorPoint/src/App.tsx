@@ -2352,8 +2352,8 @@ function MainApp() {
             const muted = attentionMonitor.toggleAudioMute();
             showNotification(
               muted
-                ? "Suara notifikasi dimatikan"
-                : "Suara notifikasi diaktifkan",
+                ? "Notification sound muted"
+                : "Notification sound enabled",
               "info",
             );
           },

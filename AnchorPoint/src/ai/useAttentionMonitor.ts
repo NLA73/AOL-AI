@@ -31,13 +31,13 @@ export const DEFAULT_ATTENTION_CONFIG: AttentionConfig = {
 };
 
 export const DISTRACTION_REASON_LABELS: Record<DistractionReason, string> = {
-  no_face: "Wajah Tidak Terdeteksi",
-  head_turn: "Menoleh",
-  head_tilt: "Menunduk",
-  drowsy: "Mengantuk",
-  tab_switch: "Pindah Tab",
-  window_blur: "Pindah Aplikasi",
-  unknown: "Teralihkan",
+  no_face: "No Face Detected",
+  head_turn: "Looking Away",
+  head_tilt: "Looking Down",
+  drowsy: "Drowsy",
+  tab_switch: "Tab Switched",
+  window_blur: "Switched Window",
+  unknown: "Distracted",
 };
 
 function resolveMediaPipeAssetUrl(relativePath: string): string {
@@ -95,7 +95,7 @@ class AudioNotification {
       osc.start(now);
       osc.stop(now + 0.35);
     } catch (error) {
-      console.warn("[AttentionMonitor] Web Audio API tidak tersedia:", error);
+      console.warn("[AttentionMonitor] Web Audio API unavailable:", error);
     }
   }
 }
@@ -329,7 +329,7 @@ export function useAttentionMonitor(
         );
       } catch (gpuErr) {
         console.warn(
-          "[AttentionMonitor] GPU delegate gagal, fallback ke CPU:",
+          "[AttentionMonitor] GPU delegate failed, falling back to CPU:",
           gpuErr,
         );
         faceLandmarkerRef.current = await FaceLandmarker.createFromOptions(
@@ -347,9 +347,9 @@ export function useAttentionMonitor(
       }
       return true;
     } catch (err) {
-      console.error("[AttentionMonitor] Gagal inisialisasi FaceLandmarker:", err);
+      console.error("[AttentionMonitor] Failed to initialize FaceLandmarker:", err);
       setError(
-        "Model AI kamera gagal dimuat. Sistem beralih ke deteksi pindah tab.",
+        "Failed to load camera AI model. Falling back to tab-switch detection.",
       );
       return false;
     }
@@ -381,7 +381,7 @@ export function useAttentionMonitor(
       ) {
         updateCameraStatus("error");
         setError(
-          "Perangkat atau browser tidak mendukung akses kamera. Fallback deteksi pindah tab aktif.",
+          "Camera access is not supported on this device or browser. Tab-switch detection is active.",
         );
         return false;
       }
@@ -429,10 +429,10 @@ export function useAttentionMonitor(
         setError(null);
         return true;
       } catch (err) {
-        console.warn("[AttentionMonitor] Kamera tidak dapat diakses:", err);
+        console.warn("[AttentionMonitor] Unable to access camera:", err);
         updateCameraStatus("error");
         setError(
-          "Akses kamera ditolak atau webcam tidak ditemukan. Fallback deteksi pindah tab aktif.",
+          "Camera access denied or webcam not found. Tab-switch detection is active.",
         );
         return false;
       }
@@ -469,7 +469,7 @@ export function useAttentionMonitor(
     try {
       results = faceLandmarker.detectForVideo(video, detectTs);
     } catch (err) {
-      console.warn("[AttentionMonitor] Gagal mendeteksi frame kamera:", err);
+      console.warn("[AttentionMonitor] Failed to detect camera frame:", err);
       return;
     }
 
@@ -486,7 +486,7 @@ export function useAttentionMonitor(
       } else if (now - noFaceStartRef.current > cfg.distractionBufferMs) {
         triggerDistraction(
           "no_face",
-          "Fokus teralihkan! Kembali ke sesi belajarmu. (Wajah tidak terdeteksi)",
+          "Focus drifted! Return to your session. (No face detected)",
         );
       }
       return;
@@ -514,7 +514,7 @@ export function useAttentionMonitor(
       ) {
         triggerDistraction(
           "drowsy",
-          "Fokus teralihkan! Kembali ke sesi belajarmu. (Mengantuk / mata tertutup)",
+          "Focus drifted! Return to your session. (Eyes closing / drowsy)",
         );
         return;
       }
@@ -534,11 +534,11 @@ export function useAttentionMonitor(
           ? "head_turn"
           : "head_tilt";
         const detail = yawExceeded
-          ? "Menoleh terlalu jauh"
-          : "Menunduk terlalu lama";
+          ? "Looking away from screen"
+          : "Looking down too long";
         triggerDistraction(
           reason,
-          `Fokus teralihkan! Kembali ke sesi belajarmu. (${detail})`,
+          `Focus drifted! Return to your session. (${detail})`,
         );
         return;
       }
@@ -667,7 +667,7 @@ export function useAttentionMonitor(
         clearPendingBlur();
         triggerDistraction(
           "tab_switch",
-          "Fokus teralihkan! Kembali ke sesi belajarmu. (Pindah Tab)",
+          "Focus drifted! Return to your session. (Switched tabs)",
         );
       } else if (cameraStatusRef.current !== "active") {
         updateAttentionState("focused");
@@ -689,7 +689,7 @@ export function useAttentionMonitor(
 
         triggerDistraction(
           "window_blur",
-          "Fokus teralihkan! Kembali ke sesi belajarmu. (Beralih Aplikasi)",
+          "Focus drifted! Return to your session. (Switched window)",
         );
       }, graceMs);
     };

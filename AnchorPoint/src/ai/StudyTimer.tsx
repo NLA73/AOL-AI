@@ -11,10 +11,10 @@ interface TimerMode {
 }
 
 const TIMER_MODES: TimerMode[] = [
-  { id: 'focus', label: 'Fokus Intens', duration: 25, color: 'bg-blue-500' },
-  { id: 'short_break', label: 'Istirahat Pendek', duration: 5, color: 'bg-green-500' },
-  { id: 'long_break', label: 'Istirahat Panjang', duration: 15, color: 'bg-purple-500' },
-  { id: 'custom', label: 'Kustom', duration: 30, color: 'bg-gray-500' },
+  { id: 'focus', label: 'Deep Focus', duration: 25, color: 'bg-blue-500' },
+  { id: 'short_break', label: 'Short Break', duration: 5, color: 'bg-green-500' },
+  { id: 'long_break', label: 'Long Break', duration: 15, color: 'bg-purple-500' },
+  { id: 'custom', label: 'Custom', duration: 30, color: 'bg-gray-500' },
 ];
 
 export function StudyTimer() {
@@ -88,10 +88,10 @@ export function StudyTimer() {
     // Start AI monitoring
     try {
       await attentionMonitor.startMonitoring();
-      showNotification('Monitoring AI dimulai. Kamera aktif untuk deteksi fokus.', 'info');
+      showNotification('AI monitoring started. Camera active for focus detection.', 'info');
     } catch (error) {
       console.error('Failed to start monitoring:', error);
-      showNotification('Monitoring dimulai tanpa kamera. Hanya deteksi pindah tab aktif.', 'info');
+      showNotification('Monitoring started without camera. Tab-switch detection only.', 'info');
     }
   }, [isRunning, selectedMode, customMinutes, attentionMonitor]);
 
@@ -101,7 +101,7 @@ export function StudyTimer() {
     
     setIsPaused(true);
     attentionMonitor.stopMonitoring();
-    showNotification('Timer dijeda. Monitoring AI dihentikan.', 'info');
+    showNotification('Timer paused. AI monitoring stopped.', 'info');
   }, [isRunning, attentionMonitor]);
 
   // Resume timer
@@ -112,7 +112,7 @@ export function StudyTimer() {
     
     try {
       await attentionMonitor.startMonitoring();
-      showNotification('Timer dilanjutkan. Monitoring AI aktif kembali.', 'info');
+      showNotification('Timer resumed. AI monitoring active again.', 'info');
     } catch (error) {
       console.error('Failed to resume monitoring:', error);
     }
@@ -128,7 +128,7 @@ export function StudyTimer() {
     // Stop AI monitoring
     attentionMonitor.stopMonitoring();
     
-    showNotification('Timer direset. Monitoring AI dihentikan.', 'info');
+    showNotification('Timer reset. AI monitoring stopped.', 'info');
   }, [attentionMonitor]);
 
   // Complete session
@@ -146,7 +146,7 @@ export function StudyTimer() {
     // Increment completed sessions
     setCompletedSessions(prev => prev + 1);
     
-    showNotification('Sesi belajar selesai! Lihat ringkasan performa.', 'info');
+    showNotification('Focus session complete! View your performance summary.', 'info');
   }, [attentionMonitor]);
 
   // Timer countdown effect
@@ -235,7 +235,7 @@ export function StudyTimer() {
           </div>
           {isRunning && (
             <div className="text-xs text-gray-500 mt-2">
-              {isPaused ? 'Dijeda' : 'Berjalan...'}
+              {isPaused ? 'Paused' : 'Running...'}
             </div>
           )}
         </div>
@@ -270,7 +270,7 @@ export function StudyTimer() {
           disabled={isRunning}
         >
           <div className="font-medium">{mode.label}</div>
-          <div className="text-sm opacity-80">{mode.duration} menit</div>
+          <div className="text-sm opacity-80">{mode.duration} min</div>
         </button>
       ))}
     </div>
@@ -280,7 +280,7 @@ export function StudyTimer() {
   const renderCustomTimeInput = () => (
     <div className="mb-6 p-4 bg-gray-50 rounded-lg">
       <label className="block text-sm font-medium text-gray-700 mb-2">
-        Durasi Kustom (menit)
+        Custom Duration (minutes)
       </label>
       <div className="flex items-center gap-4">
         <input
@@ -318,7 +318,7 @@ export function StudyTimer() {
           onClick={startTimer}
           className="px-8 py-3 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
         >
-          Mulai Sesi Belajar
+          Start Focus Session
         </button>
       );
     }
@@ -330,14 +330,14 @@ export function StudyTimer() {
             onClick={resumeTimer}
             className="flex-1 py-3 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 transition-colors"
           >
-            Lanjutkan
+            Resume
           </button>
         ) : (
           <button
             onClick={pauseTimer}
             className="flex-1 py-3 bg-yellow-500 text-white rounded-lg font-medium hover:bg-yellow-600 transition-colors"
           >
-            Jeda
+            Pause
           </button>
         )}
         <button
@@ -357,7 +357,7 @@ export function StudyTimer() {
     return (
       <div className="mt-6 p-4 bg-gray-50 rounded-lg">
         <div className="flex items-center justify-between mb-3">
-          <div className="font-medium text-gray-700">Preview Kamera AI</div>
+          <div className="font-medium text-gray-700">AI Camera Preview</div>
           <button
             onClick={() => attentionMonitor.toggleAudioMute()}
             className="text-sm px-3 py-1 bg-gray-200 rounded hover:bg-gray-300"
@@ -381,8 +381,8 @@ export function StudyTimer() {
           
           {/* Status overlay */}
           <div className="absolute top-2 left-2 px-2 py-1 bg-black/70 text-white text-xs rounded">
-            {attentionMonitor.attentionState === 'focused' ? '🎯 FOKUS' : 
-             attentionMonitor.attentionState === 'distracted' ? '⚠️ TIDAK FOKUS' : 
+            {attentionMonitor.attentionState === 'focused' ? '🎯 FOCUSED' : 
+             attentionMonitor.attentionState === 'distracted' ? '⚠️ DISTRACTED' : 
              '🔍 MONITORING'}
           </div>
         </div>
@@ -391,7 +391,7 @@ export function StudyTimer() {
           {attentionMonitor.error ? (
             <div className="text-red-600">{attentionMonitor.error}</div>
           ) : (
-            <div>Kamera aktif untuk deteksi fokus. Video diproses lokal di browser Anda.</div>
+            <div>Camera is active for focus detection. Video is processed locally in your browser.</div>
           )}
         </div>
       </div>
@@ -406,32 +406,32 @@ export function StudyTimer() {
 
     return (
       <div className="mt-6 p-6 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl border border-blue-200">
-        <h3 className="text-xl font-bold text-gray-800 mb-4">Ringkasan Sesi Belajar</h3>
+        <h3 className="text-xl font-bold text-gray-800 mb-4">Focus Session Summary</h3>
         
         <div className="grid grid-cols-2 gap-4 mb-6">
           <div className="bg-white p-4 rounded-lg shadow-sm">
-            <div className="text-sm text-gray-600">Durasi Sesi</div>
+            <div className="text-sm text-gray-600">Session Duration</div>
             <div className="text-2xl font-bold">
               {Math.floor(summary.sessionDuration / 60)}m {summary.sessionDuration % 60}s
             </div>
           </div>
           
           <div className="bg-white p-4 rounded-lg shadow-sm">
-            <div className="text-sm text-gray-600">Efisiensi Fokus</div>
+            <div className="text-sm text-gray-600">Focus Efficiency</div>
             <div className="text-2xl font-bold">
               {summary.focusEfficiency.toFixed(0)}%
             </div>
           </div>
           
           <div className="bg-white p-4 rounded-lg shadow-sm">
-            <div className="text-sm text-gray-600">Gangguan Terdeteksi</div>
+            <div className="text-sm text-gray-600">Distractions Detected</div>
             <div className="text-2xl font-bold">
               {summary.distractionCount}x
             </div>
           </div>
           
           <div className="bg-white p-4 rounded-lg shadow-sm">
-            <div className="text-sm text-gray-600">Notifikasi</div>
+            <div className="text-sm text-gray-600">Notifications</div>
             <div className="text-2xl font-bold">
               {summary.notificationCount}x
             </div>
@@ -439,15 +439,15 @@ export function StudyTimer() {
         </div>
         
         <div className="bg-white p-4 rounded-lg shadow-sm">
-          <div className="text-sm font-medium text-gray-700 mb-2">Status Monitoring</div>
+          <div className="text-sm font-medium text-gray-700 mb-2">Monitoring Status</div>
           <div className="flex items-center gap-2">
             <div className={`w-3 h-3 rounded-full ${
               summary.cameraStatus === 'active' ? 'bg-green-500' :
               summary.cameraStatus === 'error' ? 'bg-red-500' : 'bg-yellow-500'
             }`} />
             <span>
-              {summary.cameraStatus === 'active' ? 'Kamera aktif' :
-               summary.cameraStatus === 'error' ? 'Kamera error' : 'Tanpa kamera'}
+              {summary.cameraStatus === 'active' ? 'Camera active' :
+               summary.cameraStatus === 'error' ? 'Camera error' : 'Without camera'}
             </span>
           </div>
         </div>
@@ -456,7 +456,7 @@ export function StudyTimer() {
           onClick={() => setShowSummary(false)}
           className="mt-4 px-4 py-2 text-blue-600 hover:text-blue-800"
         >
-          Tutup Ringkasan
+          Close Summary
         </button>
       </div>
     );
@@ -468,7 +468,7 @@ export function StudyTimer() {
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-2">
           <div className="w-3 h-3 rounded-full bg-blue-500"></div>
-          <span>Sesi Selesai: {completedSessions}</span>
+          <span>Sessions Completed: {completedSessions}</span>
         </div>
         
         {isRunning && (
@@ -480,8 +480,8 @@ export function StudyTimer() {
             }`}></div>
             <span>
               Status: {
-                attentionMonitor.attentionState === 'focused' ? 'Fokus' :
-                attentionMonitor.attentionState === 'distracted' ? 'Tidak Fokus' :
+                attentionMonitor.attentionState === 'focused' ? 'Focused' :
+                attentionMonitor.attentionState === 'distracted' ? 'Distracted' :
                 'Monitoring'
               }
             </span>
@@ -491,7 +491,7 @@ export function StudyTimer() {
       
       {isRunning && (
         <div className="flex items-center gap-2">
-          <span>Gangguan: {attentionMonitor.distractionCount}x</span>
+          <span>Distractions: {attentionMonitor.distractionCount}x</span>
         </div>
       )}
     </div>
@@ -502,8 +502,8 @@ export function StudyTimer() {
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-gray-800 mb-2">Study Timer AI</h1>
         <p className="text-gray-600">
-          Timer belajar dengan monitoring fokus berbasis AI. Sistem akan mendeteksi jika Anda 
-          kehilangan fokus dan memberikan notifikasi untuk kembali belajar.
+          Study timer with AI-powered focus monitoring. Alerts you when your
+          attention drifts so you can get back on track.
         </p>
       </div>
 
@@ -533,12 +533,12 @@ export function StudyTimer() {
 
       {/* Tips section */}
       <div className="mt-8 p-4 bg-blue-50 rounded-lg">
-        <div className="font-medium text-blue-800 mb-2">Tips untuk Fokus Maksimal:</div>
+        <div className="font-medium text-blue-800 mb-2">Tips for Better Focus:</div>
         <ul className="text-sm text-blue-700 space-y-1">
-          <li>• Posisikan wajah menghadap kamera dengan pencahayaan cukup</li>
-          <li>• Tutup tab/media sosial yang tidak diperlukan selama sesi</li>
-          <li>• Gunakan headphone untuk mengurangi gangguan suara</li>
-          <li>• Istirahat sejenak setelah setiap sesi fokus</li>
+          <li>• Face the camera in a well-lit area</li>
+          <li>• Close unnecessary tabs and social media during sessions</li>
+          <li>• Use headphones to reduce background noise</li>
+          <li>• Take a short break after each focus block</li>
         </ul>
       </div>
 

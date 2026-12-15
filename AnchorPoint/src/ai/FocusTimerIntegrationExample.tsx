@@ -46,13 +46,13 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
           await attentionMonitor.startMonitoring();
           setSessionStartTime(Date.now());
           showNotification(
-            `Monitoring fokus AI aktif. ${selectedTaskTitle ? `Tetap fokus pada: ${selectedTaskTitle}` : 'Siap belajar!'}`,
+            `AI focus monitoring active. ${selectedTaskTitle ? `Stay focused on: ${selectedTaskTitle}` : 'Ready to focus!'}`,
             'info'
           );
         } catch (error) {
           console.warn('AI monitoring fallback:', error);
           showNotification(
-            'Monitoring aktif tanpa kamera. Sistem akan mendeteksi pindah tab.',
+            'Monitoring active without camera. Tab-switch detection is enabled.',
             'info'
           );
         }
@@ -131,8 +131,8 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
     if (!running || phase !== 'focus') return null;
 
     const statusConfig = {
-      focused: { label: 'FOKUS', color: 'bg-green-500', icon: '🎯' },
-      distracted: { label: 'TERALIHKAN', color: 'bg-red-500', icon: '⚠️' },
+      focused: { label: 'FOCUSED', color: 'bg-green-500', icon: '🎯' },
+      distracted: { label: 'DISTRACTED', color: 'bg-red-500', icon: '⚠️' },
       monitoring: { label: 'MONITORING', color: 'bg-blue-500', icon: '🔍' },
       monitoring_no_camera: { label: 'NO CAMERA', color: 'bg-yellow-500', icon: '📱' },
       idle: { label: 'IDLE', color: 'bg-gray-500', icon: '⏸️' },
@@ -149,7 +149,7 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
         </span>
         {distractionCount > 0 && (
           <span className="text-xs text-gray-300 ml-2">
-            Gangguan: {distractionCount}x
+            Distractions: {distractionCount}x
           </span>
         )}
         
@@ -167,7 +167,7 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
           onClick={() => {
             const isMuted = attentionMonitor.toggleAudioMute();
             showNotification(
-              isMuted ? 'Notifikasi audio dimatikan' : 'Notifikasi audio diaktifkan',
+              isMuted ? 'Notification sound muted' : 'Notification sound enabled',
               'info'
             );
           }}
@@ -218,11 +218,11 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
           <span className="text-red-500">⚠️</span>
           <div className="flex-1">
             <div className="text-sm font-medium text-red-800">
-              Fokus Terdeteksi Teralihkan
+              Distraction Detected
             </div>
             <div className="text-xs text-red-600">
-              {distractionCount} gangguan terdeteksi selama sesi ini. 
-              Cobalah untuk tetap melihat layar dan menghindari pindah tab.
+              {distractionCount} {distractionCount === 1 ? 'distraction' : 'distractions'} detected during this session.
+              Try keeping your eyes on the screen and avoiding tab switches.
             </div>
           </div>
         </div>
@@ -239,27 +239,27 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
 
     return (
       <div className="mt-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl">
-        <h4 className="font-medium text-gray-800 mb-3">Ringkasan Monitoring AI</h4>
+        <h4 className="font-medium text-gray-800 mb-3">AI Monitoring Summary</h4>
         
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-white p-3 rounded-lg">
-            <div className="text-xs text-gray-500">Gangguan</div>
+            <div className="text-xs text-gray-500">Distractions</div>
             <div className="text-lg font-bold">{summary.distractionCount}x</div>
           </div>
           
           <div className="bg-white p-3 rounded-lg">
-            <div className="text-xs text-gray-500">Notifikasi</div>
+            <div className="text-xs text-gray-500">Notifications</div>
             <div className="text-lg font-bold">{summary.notificationCount}x</div>
           </div>
           
           <div className="bg-white p-3 rounded-lg col-span-2">
-            <div className="text-xs text-gray-500">Status Kamera</div>
+            <div className="text-xs text-gray-500">Camera Status</div>
             <div className="flex items-center gap-2">
               <div className={`w-2 h-2 rounded-full ${
                 hasCamera ? 'bg-green-500' : 'bg-yellow-500'
               }`} />
               <span className="text-sm">
-                {hasCamera ? 'Kamera aktif untuk deteksi fokus' : 'Deteksi menggunakan fallback mode'}
+                {hasCamera ? 'Camera active for focus detection' : 'Running in fallback mode'}
               </span>
             </div>
           </div>
@@ -267,8 +267,8 @@ export function FocusTimerWithAI(props: FocusTimerIntegrationProps) {
         
         {summary.distractionCount > 0 && (
           <div className="mt-3 text-xs text-gray-600">
-            💡 Tips: Cobalah teknik Pomodoro dengan istirahat singkat setiap 25 menit 
-            untuk menjaga fokus optimal.
+            💡 Tip: Try 25-minute Pomodoro blocks with short breaks
+            to keep your focus steady.
           </div>
         )}
       </div>
@@ -318,13 +318,13 @@ export function useFocusTimerAI() {
     try {
       await attentionMonitor.startMonitoring();
       showNotification(
-        taskTitle ? `Fokus pada: ${taskTitle}` : 'Monitoring fokus dimulai',
+        taskTitle ? `Focusing on: ${taskTitle}` : 'Focus monitoring started',
         'info'
       );
       return true;
     } catch (error) {
       console.warn('Monitoring fallback:', error);
-      showNotification('Monitoring tanpa kamera aktif', 'info');
+      showNotification('Monitoring active without camera', 'info');
       return false;
     }
   };

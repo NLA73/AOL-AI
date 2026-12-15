@@ -17,8 +17,8 @@ export function AIAttentionDemoApp() {
             🎯 AI Attention Monitoring Demo
           </h1>
           <p className="text-gray-600">
-            Sistem monitoring fokus berbasis AI yang berjalan 100% di browser Anda.
-            Tidak ada data yang dikirim ke server - semua diproses lokal.
+            AI-powered focus monitoring running 100% in your browser.
+            No video data is sent to any server — everything is processed locally.
           </p>
         </header>
 
@@ -26,9 +26,9 @@ export function AIAttentionDemoApp() {
         <div className="mb-8 p-6 bg-white rounded-xl shadow-sm border border-gray-200">
           <div className="flex flex-wrap gap-4 items-center justify-between mb-6">
             <div>
-              <h2 className="text-lg font-semibold text-gray-800 mb-1">Pilih Mode Demo</h2>
+              <h2 className="text-lg font-semibold text-gray-800 mb-1">Choose Demo Mode</h2>
               <p className="text-sm text-gray-600">
-                Lihat berbagai cara mengintegrasikan AI monitoring ke aplikasi Anda
+                Explore different ways to integrate AI monitoring into your app
               </p>
             </div>
             
@@ -71,12 +71,12 @@ export function AIAttentionDemoApp() {
             <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
               <div className="flex items-start justify-between">
                 <div className="flex-1">
-                  <div className="font-medium text-blue-800 mb-1">Tips Demo:</div>
+                  <div className="font-medium text-blue-800 mb-1">Demo Tips:</div>
                   <ul className="text-sm text-blue-700 space-y-1">
-                    <li>• Izinkan akses kamera untuk pengalaman lengkap (opsional)</li>
-                    <li>• Coba pindah tab/buka aplikasi lain saat timer berjalan</li>
-                    <li>• Menjauhlah dari kamera atau menoleh untuk trigger detection</li>
-                    <li>• Semua pemrosesan dilakukan lokal di browser Anda</li>
+                    <li>• Allow camera access for the full experience (optional)</li>
+                    <li>• Try switching tabs or opening another app while the timer runs</li>
+                    <li>• Move away from the camera or look away to trigger detection</li>
+                    <li>• All processing runs locally in your browser</li>
                   </ul>
                 </div>
                 <button
@@ -94,19 +94,19 @@ export function AIAttentionDemoApp() {
             <div className="p-4 bg-gradient-to-br from-green-50 to-emerald-50 rounded-lg border border-green-200">
               <div className="text-green-600 text-lg mb-2">👁️ Computer Vision</div>
               <div className="text-sm text-green-700">
-                Deteksi wajah, head pose, dan eye aspect ratio menggunakan MediaPipe
+                Face, head-pose, and eye aspect ratio detection powered by MediaPipe
               </div>
             </div>
             <div className="p-4 bg-gradient-to-br from-purple-50 to-violet-50 rounded-lg border border-purple-200">
               <div className="text-purple-600 text-lg mb-2">🔒 Privacy First</div>
               <div className="text-sm text-purple-700">
-                100% client-side processing. Tidak ada data dikirim ke server.
+                100% client-side processing. No camera video is sent to any server.
               </div>
             </div>
             <div className="p-4 bg-gradient-to-br from-amber-50 to-orange-50 rounded-lg border border-amber-200">
               <div className="text-amber-600 text-lg mb-2">🎯 Smart Detection</div>
               <div className="text-sm text-amber-700">
-                Deteksi berbagai jenis gangguan fokus dengan buffer time untuk mengurangi false alarm
+                Detects multiple distraction types with a grace buffer to reduce false alarms
               </div>
             </div>
           </div>
@@ -117,10 +117,10 @@ export function AIAttentionDemoApp() {
           {demoMode === 'full' && (
             <div>
               <div className="mb-6">
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">🎯 Full Study Timer dengan AI</h2>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">🎯 Full Study Timer with AI</h2>
                 <p className="text-gray-600 mb-4">
-                  Komponen timer lengkap dengan semua fitur AI monitoring terintegrasi.
-                  Cocok untuk aplikasi baru atau replace komponen timer yang sudah ada.
+                  Complete timer component with all AI monitoring features built in.
+                  Ideal for new apps or replacing an existing timer component.
                 </p>
               </div>
               <div className="bg-white rounded-xl shadow-lg border border-gray-200 overflow-hidden">
@@ -132,14 +132,14 @@ export function AIAttentionDemoApp() {
           {demoMode === 'integrated' && (
             <div>
               <div className="mb-6">
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">🔌 Integrasi dengan Timer Existing</h2>
+                <h2 className="text-2xl font-bold text-gray-800 mb-2">🔌 Existing Timer Integration</h2>
                 <p className="text-gray-600 mb-4">
-                  Contoh bagaimana mengintegrasikan AI monitoring ke komponen timer yang sudah ada.
-                  Hanya tambahkan wrapper component tanpa mengubah logika timer utama.
+                  Example of integrating AI monitoring into an existing timer component.
+                  Just add the wrapper component without changing core timer logic.
                 </p>
               </div>
               <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-                {/* Mock timer untuk demonstrasi */}
+                {/* Mock timer for demo */}
                 <MockTimerWithIntegration />
               </div>
             </div>
@@ -150,8 +150,8 @@ export function AIAttentionDemoApp() {
               <div className="mb-6">
                 <h2 className="text-2xl font-bold text-gray-800 mb-2">⚛️ Hook-Only Integration</h2>
                 <p className="text-gray-600 mb-4">
-                  Integrasi paling fleksibel menggunakan custom hook. Cocok untuk aplikasi
-                  dengan arsitektur yang kompleks atau kebutuhan kustom.
+                  Most flexible integration using the custom hook directly. Ideal for apps
+                  with custom architectures or timer requirements.
                 </p>
               </div>
               <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
@@ -163,11 +163,11 @@ export function AIAttentionDemoApp() {
 
         {/* Technical Details */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-8">
-          <h2 className="text-xl font-bold text-gray-800 mb-4">🛠️ Detail Teknis</h2>
+          <h2 className="text-xl font-bold text-gray-800 mb-4">🛠️ Technical Details</h2>
           
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <h3 className="font-semibold text-gray-700 mb-3">Teknologi yang Digunakan</h3>
+              <h3 className="font-semibold text-gray-700 mb-3">Technologies Used</h3>
               <ul className="space-y-2">
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
@@ -175,29 +175,29 @@ export function AIAttentionDemoApp() {
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                  <span className="text-sm">Web Audio API untuk notifikasi audio</span>
+                  <span className="text-sm">Web Audio API for alert sounds</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                  <span className="text-sm">React Hooks untuk state management</span>
+                  <span className="text-sm">React Hooks for state management</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-                  <span className="text-sm">TypeScript untuk type safety</span>
+                  <span className="text-sm">TypeScript for type safety</span>
                 </li>
               </ul>
             </div>
             
             <div>
-              <h3 className="font-semibold text-gray-700 mb-3">Deteksi yang Didukung</h3>
+              <h3 className="font-semibold text-gray-700 mb-3">Supported Detections</h3>
               <ul className="space-y-2">
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-sm">Face detection & head pose estimation</span>
+                  <span className="text-sm">Face detection & head-pose estimation</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-sm">Eye aspect ratio (EAR) untuk deteksi kantuk</span>
+                  <span className="text-sm">Eye aspect ratio (EAR) for drowsiness detection</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
@@ -205,37 +205,37 @@ export function AIAttentionDemoApp() {
                 </li>
                 <li className="flex items-center gap-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                  <span className="text-sm">Smart buffer time untuk mengurangi false positive</span>
+                  <span className="text-sm">Smart buffer time to reduce false positives</span>
                 </li>
               </ul>
             </div>
           </div>
         </div>
 
-        {/* CTA untuk implementasi */}
+        {/* Integration CTA */}
         <div className="bg-gradient-to-r from-blue-600 to-indigo-600 rounded-xl p-8 text-white">
           <div className="max-w-2xl">
-            <h2 className="text-2xl font-bold mb-4">Siap Integrasikan ke Aplikasi Anda?</h2>
+            <h2 className="text-2xl font-bold mb-4">Ready to Integrate into Your App?</h2>
             <p className="mb-6 opacity-90">
-              Sistem ini mudah diintegrasikan ke aplikasi React/TypeScript yang sudah ada.
-              Pilih mode integrasi yang sesuai dengan kebutuhan Anda.
+              Easily integrate this system into an existing React/TypeScript app.
+              Pick the integration pattern that best fits your setup.
             </p>
             <div className="flex flex-wrap gap-4">
               <button
                 onClick={() => {
-                  showNotification('Check README.md untuk dokumentasi lengkap!', 'info');
+                  showNotification('Check README.md for full documentation!', 'info');
                 }}
                 className="px-6 py-3 bg-white text-blue-600 font-semibold rounded-lg hover:bg-gray-100 transition-colors"
               >
-                📚 Lihat Dokumentasi
+                📚 View Documentation
               </button>
               <button
                 onClick={() => {
-                  showNotification('File implementasi tersedia di /src/ai/', 'info');
+                  showNotification('Implementation files are available in /src/ai/', 'info');
                 }}
                 className="px-6 py-3 bg-blue-700 text-white font-semibold rounded-lg hover:bg-blue-800 transition-colors"
               >
-                💻 Lihat Source Code
+                💻 View Source Code
               </button>
             </div>
           </div>
@@ -250,7 +250,7 @@ function MockTimerWithIntegration() {
   const [running, setRunning] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(1500); // 25 menit
   const [phase, setPhase] = useState<'focus' | 'break'>('focus');
-  const [taskTitle, setTaskTitle] = useState('Belajar Machine Learning');
+  const [taskTitle, setTaskTitle] = useState('Study Machine Learning');
 
   const handleStart = () => {
     setRunning(true);
@@ -276,9 +276,9 @@ function MockTimerWithIntegration() {
   return (
     <div>
       <div className="mb-6">
-        <h3 className="text-lg font-semibold text-gray-800 mb-2">Timer Mock dengan AI Integration</h3>
+        <h3 className="text-lg font-semibold text-gray-800 mb-2">Mock Timer with AI Integration</h3>
         <p className="text-sm text-gray-600 mb-4">
-          Timer existing dengan wrapper AI monitoring. Perhatikan status AI di badge atas kiri.
+          Existing timer wrapped with AI monitoring. Watch the AI status badge in the top-left corner.
         </p>
       </div>
 
@@ -287,7 +287,7 @@ function MockTimerWithIntegration() {
         <div>
           <div className="text-3xl font-bold text-gray-800">{formatTime(remainingSeconds)}</div>
           <div className="text-sm text-gray-600 mt-1">
-            {phase === 'focus' ? 'Fokus Session' : 'Break Time'} • {taskTitle}
+            {phase === 'focus' ? 'Focus Session' : 'Break Time'} • {taskTitle}
           </div>
         </div>
         
@@ -311,7 +311,7 @@ function MockTimerWithIntegration() {
                 onClick={handleComplete}
                 className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
               >
-                Selesai
+                Complete
               </button>
             </>
           )}
@@ -329,7 +329,7 @@ function MockTimerWithIntegration() {
         }}
         onSessionSummary={(summary) => {
           showNotification(
-            `Sesi selesai! ${summary.distractionCount} gangguan terdeteksi. Efisiensi: ${summary.focusEfficiency.toFixed(0)}%`,
+            `Session complete! ${summary.distractionCount} distractions detected. Efficiency: ${summary.focusEfficiency.toFixed(0)}%`,
             'info'
           );
         }}
@@ -338,10 +338,10 @@ function MockTimerWithIntegration() {
       {/* Task selector */}
       <div className="mt-6">
         <label className="block text-sm font-medium text-gray-700 mb-2">
-          Pilih Task untuk Demo:
+          Select a Demo Task:
         </label>
         <div className="flex gap-2">
-          {['Belajar Machine Learning', 'Baca Research Paper', 'Kerjakan Coding Challenge', 'Review Meeting Notes'].map((task) => (
+          {['Study Machine Learning', 'Read Research Paper', 'Solve Coding Challenge', 'Review Meeting Notes'].map((task) => (
             <button
               key={task}
               onClick={() => setTaskTitle(task)}
@@ -398,7 +398,7 @@ function HookOnlyDemo() {
       <div className="mb-6">
         <h3 className="text-lg font-semibold text-gray-800 mb-2">Custom Hook Integration</h3>
         <p className="text-sm text-gray-600 mb-4">
-          Menggunakan hook langsung untuk kontrol penuh. Cocok untuk aplikasi dengan logika timer kustom.
+          Use the hook directly for full control. Ideal for apps with custom timer logic.
         </p>
       </div>
 
@@ -480,7 +480,7 @@ function HookOnlyDemo() {
         {/* Code snippet */}
         <div className="p-4 bg-gray-900 rounded-lg">
           <div className="text-sm text-gray-300 font-mono">
-            <div className="text-green-400">// Contoh penggunaan hook</div>
+            <div className="text-green-400">// Hook usage example</div>
             <div className="text-blue-400">const</div> aiMonitor = <div className="text-yellow-400">useFocusTimerAI</div>();
             <br />
             <br />
