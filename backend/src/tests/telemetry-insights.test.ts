@@ -181,4 +181,41 @@ describe("Telemetry Batch & Insights API (/api/telemetry/batch, /api/insights)",
     expect(insightsRes.body.peakBadgeText).toContain("10m peak");
     expect(insightsRes.body.suggestions).toHaveLength(3);
   });
+
+  it("paginates beyond 1000 telemetry samples when computing insights", async () => {
+    const { app, db } = setup();
+    const now = Date.now();
+    const todayDate = new Date(now).toISOString().slice(0, 10);
+
+    // Seed 1,250 samples directly in DB (> PostgREST 1,000-row single-page limit)
+    for (let i = 0; i < 1250; i++) {
+      db.telemetry_samples.push({
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        user_id: USER_ID,
+        client_sample_id: `paged-${i}`,
+        sample_timestamp: now - (1250 - i) * 5_000,
+        date_iso: todayDate,
+        day_label: "Sat",
+        camera_gaze_score: 90,
+        screen_relevance: 95,
+        focus_score: 92,
+        state: "focused",
+        duration_sec: 5,
+        session_id: "sess-page",
+        task_id: null,
+        event_type: "sample",
+        domain: null,
+        user_feedback: null,
+        metadata: {},
+      });
+    }
+
+    const res = await request(app)
+      .get("/api/insights?range=day")
+      .set("Authorization", "Bearer user-token");
+
+    expect(res.status).toBe(200);
+    expect(res.body.badgeText).toBe("1250 samples");
+    expect(res.body.computeFooterText).toContain("1250");
+  });
 });

@@ -25,6 +25,7 @@ class InMemoryQueryBuilder {
   private upsertOpts: { onConflict?: string; ignoreDuplicates?: boolean } = {};
   private filters: Array<(row: Row) => boolean> = [];
   private orders: Array<{ col: string; ascending: boolean }> = [];
+  private rangeSlice: { from: number; to: number } | null = null;
   private mode: "many" | "single" | "maybeSingle" = "many";
 
   constructor(
@@ -96,6 +97,11 @@ class InMemoryQueryBuilder {
     return this;
   }
 
+  range(from: number, to: number) {
+    this.rangeSlice = { from, to };
+    return this;
+  }
+
   returns<T>() {
     return this as unknown as PromiseLike<{ data: T | null; error: null | { code?: string; message: string } }>;
   }
@@ -163,7 +169,10 @@ class InMemoryQueryBuilder {
     const nowIso = new Date().toISOString();
 
     if (this.op === "select") {
-      const matched = this.applySort(table.filter((r) => this.matches(r)));
+      let matched = this.applySort(table.filter((r) => this.matches(r)));
+      if (this.rangeSlice) {
+        matched = matched.slice(this.rangeSlice.from, this.rangeSlice.to + 1);
+      }
       return this.finish(matched);
     }
 
@@ -351,6 +360,12 @@ export function createMockSupabase(options?: {
           };
         },
         signOut: async () => ({ error: null }),
+        admin: {
+          signOut: async (jwt: string) => {
+            delete tokens[jwt];
+            return { data: null, error: null };
+          },
+        },
       },
     }) as unknown as SupabaseClient;
 

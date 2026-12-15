@@ -88,8 +88,8 @@ export function createAuthRouter(
 
   router.post("/logout", requireAuth, async (req, res, next) => {
     try {
-      if (req.supabase) {
-        await req.supabase.auth.signOut();
+      if (req.accessToken) {
+        await clients.admin.auth.admin.signOut(req.accessToken);
       }
       res.status(204).send();
     } catch (err) {

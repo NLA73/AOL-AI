@@ -32,12 +32,12 @@ import {
   loadStoredSessionAsync,
   patchSettingsApi,
   patchTaskApi,
-  persistSession,
   postTelemetryBatch,
   putSettingsApi,
   readStoredSession,
   replaceTaskApi,
   subscribeAuthSession,
+  syncInMemorySession,
   type AuthSession,
   type ProfileResponse,
   type TelemetrySamplePayload,
@@ -566,6 +566,8 @@ function MainApp() {
   const insightRangeRef = useRef<InsightRange>(insightRange);
   insightRangeRef.current = insightRange;
   const activeTaskIdRef = useRef<string | null>(null);
+  const tasksRef = useRef<TodoTaskItem[]>(tasks);
+  tasksRef.current = tasks;
   const timerModeRef = useRef<TimerMode>(timerMode);
   timerModeRef.current = timerMode;
 
@@ -591,6 +593,8 @@ function MainApp() {
     eyeAspectRatioThreshold: 0.2,
     notificationCooldownMs: 10000,
     maxBlinkDurationMs: 1000,
+    enableAudio: settingsData.reminders.softChime,
+    enableNotifications: settingsData.reminders.shortTextMessage,
   });
   const attentionMonitorRef = useRef(attentionMonitor);
   attentionMonitorRef.current = attentionMonitor;
@@ -660,13 +664,11 @@ function MainApp() {
     if (!isAuthenticatedRef.current) return;
     setCloudSyncing(true);
     try {
-      const [meRes, settingsRes, tasksRes, insightsRes] =
-        await Promise.allSettled([
-          fetchMe(),
-          fetchSettingsApi(),
-          fetchTasks(),
-          fetchInsightsApi(insightRangeRef.current),
-        ]);
+      const [meRes, settingsRes, tasksRes] = await Promise.allSettled([
+        fetchMe(),
+        fetchSettingsApi(),
+        fetchTasks(),
+      ]);
 
       if (meRes.status === "fulfilled") {
         setProfile(meRes.value);
@@ -686,10 +688,6 @@ function MainApp() {
 
       if (tasksRes.status === "fulfilled") {
         setTasks(tasksRes.value);
-      }
-
-      if (insightsRes.status === "fulfilled") {
-        setRemoteInsights(insightsRes.value);
       }
     } finally {
       setCloudSyncing(false);
@@ -1242,7 +1240,7 @@ function MainApp() {
           const nextSession = e.newValue
             ? (JSON.parse(e.newValue) as AuthSession)
             : null;
-          setAuthSession(nextSession);
+          syncInMemorySession(nextSession);
         } catch {
           // ignore
         }
@@ -1295,7 +1293,7 @@ function MainApp() {
         const nextAuth = changes[AUTH_SESSION_STORAGE_KEY].newValue as
           | AuthSession
           | undefined;
-        persistSession(nextAuth ?? null);
+        syncInMemorySession(nextAuth ?? null, { syncLocalStorage: true });
       }
     };
 
@@ -2232,16 +2230,15 @@ function MainApp() {
   }, []);
 
   const handleToggleTaskDone = useCallback((taskId: string) => {
-    let nextDone: boolean | undefined;
+    const existing = tasksRef.current.find((t) => t.id === taskId);
+    if (!existing) return;
+    const nextDone = !existing.done;
+
     setTasks((prev) =>
-      prev.map((t) => {
-        if (t.id !== taskId) return t;
-        nextDone = !t.done;
-        return { ...t, done: nextDone };
-      }),
+      prev.map((t) => (t.id === taskId ? { ...t, done: nextDone } : t)),
     );
 
-    if (isAuthenticatedRef.current && isUuid(taskId) && nextDone !== undefined) {
+    if (isAuthenticatedRef.current && isUuid(taskId)) {
       void patchTaskApi(taskId, { done: nextDone }).catch((err) => {
         console.warn("[api] failed to toggle task done:", err);
       });

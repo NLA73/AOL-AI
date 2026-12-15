@@ -12,12 +12,12 @@ export function isUuid(value: string | undefined | null): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
+const DEFAULT_API_BASE_URL = "https://anchorpoint-backend.vercel.app";
+
 export function getApiBaseUrl(): string {
   const raw = import.meta.env.VITE_API_URL;
-  if (!raw || typeof raw !== "string") {
-    throw new Error(
-      "VITE_API_URL is not configured. Define it in frontend/AnchorPoint/.env.",
-    );
+  if (!raw || typeof raw !== "string" || !raw.trim()) {
+    return DEFAULT_API_BASE_URL;
   }
   return raw.trim().replace(/\/+$/, "");
 }
@@ -234,6 +234,50 @@ export async function loadStoredSessionAsync(): Promise<AuthSession | null> {
   }
 
   return null;
+}
+
+export function syncInMemorySession(
+  session: AuthSession | null,
+  options?: { syncLocalStorage?: boolean },
+): void {
+  const normalized: AuthSession | null =
+    session && typeof session.access_token === "string" && session.access_token
+      ? {
+          access_token: session.access_token,
+          refresh_token: session.refresh_token ?? "",
+          expires_at: session.expires_at,
+          token_type: session.token_type,
+          user: session.user ?? null,
+        }
+      : null;
+
+  if (
+    inMemorySession !== undefined &&
+    inMemorySession?.access_token === normalized?.access_token &&
+    inMemorySession?.refresh_token === normalized?.refresh_token &&
+    inMemorySession?.expires_at === normalized?.expires_at
+  ) {
+    return;
+  }
+
+  inMemorySession = normalized;
+
+  if (options?.syncLocalStorage) {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(
+          AUTH_SESSION_STORAGE_KEY,
+          JSON.stringify(normalized),
+        );
+      } else {
+        window.localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  notifySessionListeners(normalized);
 }
 
 export function persistSession(session: AuthSession | null): void {

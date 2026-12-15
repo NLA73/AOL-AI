@@ -54,6 +54,12 @@ export interface AttentionConfig {
   notificationCooldownMs: number;
   /** Durasi maksimal kedipan mata normal (ms) agar tidak false-alarm (default 1000ms). */
   maxBlinkDurationMs: number;
+  /** Izinkan bunyi notifikasi audio saat terdeteksi gangguan (default true). */
+  enableAudio?: boolean;
+  /** Izinkan notifikasi teks/toast saat terdeteksi gangguan (default true). */
+  enableNotifications?: boolean;
+  /** Grace period (ms) sebelum window blur dianggap berpindah aplikasi (default 1500ms). */
+  windowBlurGraceMs?: number;
 }
 
 export interface StartMonitoringOptions {
