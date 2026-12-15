@@ -1,10 +1,13 @@
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import type { AttentionState } from "./focusTelemetry";
+import { classifyTabActivity } from "./tabClassifier";
 
 export interface ScreenContextInput {
   urlOrDomain: string;
   isTabVisible: boolean;
   distractingDomains: string[];
+  /** True ketika ekstensi dapat membaca URL tab aktif saat ini. */
+  canInspectTab?: boolean;
 }
 
 function resolveExtensionAssetUrl(relativePath: string): string {
@@ -79,14 +82,20 @@ export class LocalAttentionAnalyzer {
   }
 
   evaluateScreenRelevance(screen: ScreenContextInput): number {
-    if (!screen.isTabVisible) return 20;
+    // Dalam mode web biasa (bukan ekstensi), tab tersembunyi tidak bisa dibaca URL-nya;
+    // jangan langsung anggap user teralihkan karena bisa saja membuka Docs / materi belajar.
+    if (!screen.isTabVisible && !screen.canInspectTab) {
+      return 85;
+    }
 
-    const lower = screen.urlOrDomain.toLowerCase();
-    const isDistracting = screen.distractingDomains.some((domain) =>
-      lower.includes(domain.toLowerCase()),
-    );
+    const result = classifyTabActivity({
+      url: screen.urlOrDomain,
+      distractingDomains: screen.distractingDomains,
+    });
 
-    return isDistracting ? 15 : 95;
+    if (result.classification === "distracting") return 15;
+    if (result.classification === "productive") return 100;
+    return 85;
   }
 
   fuseSignals(params: {

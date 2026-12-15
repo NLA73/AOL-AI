@@ -17,6 +17,7 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 async function getScreenContext(): Promise<{
   urlOrDomain: string;
   isTabVisible: boolean;
+  canInspectTab: boolean;
 }> {
   try {
     if (typeof chrome !== "undefined" && chrome.tabs?.query) {
@@ -26,7 +27,11 @@ async function getScreenContext(): Promise<{
       });
       const tab = tabs[0];
       if (tab) {
-        return { urlOrDomain: tab.url ?? "", isTabVisible: true };
+        return {
+          urlOrDomain: tab.url ?? "",
+          isTabVisible: true,
+          canInspectTab: true,
+        };
       }
     }
   } catch {
@@ -35,6 +40,7 @@ async function getScreenContext(): Promise<{
   return {
     urlOrDomain: window.location.href,
     isTabVisible: document.visibilityState === "visible",
+    canInspectTab: false,
   };
 }
 

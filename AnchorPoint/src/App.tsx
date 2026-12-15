@@ -595,6 +595,7 @@ function MainApp() {
     maxBlinkDurationMs: 1000,
     enableAudio: settingsData.reminders.softChime,
     enableNotifications: settingsData.reminders.shortTextMessage,
+    distractingDomains,
   });
   const attentionMonitorRef = useRef(attentionMonitor);
   attentionMonitorRef.current = attentionMonitor;
@@ -777,9 +778,11 @@ function MainApp() {
     const sampleTick = async () => {
       let urlOrDomain = window.location.href;
       let isTabVisible = document.visibilityState === "visible";
+      let canInspectTab = false;
 
       try {
         if (typeof chrome !== "undefined" && chrome.tabs?.query) {
+          canInspectTab = true;
           const tabs = await chrome.tabs.query({
             active: true,
             lastFocusedWindow: true,
@@ -797,6 +800,7 @@ function MainApp() {
         urlOrDomain,
         isTabVisible,
         distractingDomains,
+        canInspectTab,
       });
 
       const metrics = attentionMonitorRef.current.getLiveMetrics();
@@ -853,6 +857,9 @@ function MainApp() {
           ...sample,
           session_id: focusSessionIdRef.current,
           task_id: currentTaskId,
+          domain: metrics.isActiveTabDistracting
+            ? metrics.activeTabDomain
+            : null,
         });
         if (pendingTelemetryRef.current.length >= 6) {
           void flushTelemetry();
@@ -2346,6 +2353,7 @@ function MainApp() {
           distractionCount: attentionMonitor.distractionCount,
           lastDistractionReason: attentionMonitor.lastDistractionReason,
           audioMuted: attentionMonitor.audioMuted,
+          canInspectTabs: attentionMonitor.canInspectTabs,
           error: attentionMonitor.error,
           attachPreviewVideo: attentionMonitor.attachPreviewVideo,
           onToggleAudioMute: () => {

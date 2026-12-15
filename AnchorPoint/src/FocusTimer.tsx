@@ -27,6 +27,7 @@ export interface FocusTimerAIProps {
   distractionCount: number;
   lastDistractionReason: DistractionReason | null;
   audioMuted: boolean;
+  canInspectTabs?: boolean;
   error: string | null;
   attachPreviewVideo: (el: HTMLVideoElement | null) => void;
   onToggleAudioMute: () => void;
@@ -475,7 +476,9 @@ export default function FocusTimer({
                               : ""
                           }`
                         : aiMonitor.attentionState === "monitoring_no_camera"
-                          ? "AI: Tab Switch Fallback"
+                          ? aiMonitor.canInspectTabs
+                            ? "AI: Social & Distracting Tab Guard"
+                            : "AI: Web Mode (Productive Tabs Allowed)"
                           : aiMonitor.attentionState === "monitoring"
                             ? aiMonitor.cameraStatus === "requesting"
                               ? "Requesting camera access…"

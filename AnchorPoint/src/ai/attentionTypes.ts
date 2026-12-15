@@ -60,6 +60,10 @@ export interface AttentionConfig {
   enableNotifications?: boolean;
   /** Grace period (ms) sebelum window blur dianggap berpindah aplikasi (default 1500ms). */
   windowBlurGraceMs?: number;
+  /** Daftar domain pengganggu / media sosial dari Settings. */
+  distractingDomains?: string[];
+  /** Daftar domain produktif tambahan yang selalu diizinkan. */
+  productiveDomains?: string[];
 }
 
 export interface StartMonitoringOptions {
@@ -74,6 +78,8 @@ export interface LiveAttentionMetrics {
   ear: number | null;
   headPose: { yaw: number; pitch: number } | null;
   lastReason: DistractionReason | null;
+  activeTabDomain: string | null;
+  isActiveTabDistracting: boolean;
 }
 
 export interface SessionSummary {
@@ -105,6 +111,7 @@ export interface AttentionMonitorAPI {
   lastDistractionMessage: string | null;
   distractionLog: DistractionRecord[];
   audioMuted: boolean;
+  canInspectTabs: boolean;
   error: string | null;
 
   videoRef: RefObject<HTMLVideoElement | null>;

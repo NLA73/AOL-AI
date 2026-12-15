@@ -7,6 +7,14 @@ export {
   DISTRACTION_REASON_LABELS,
 } from "./useAttentionMonitor";
 
+export {
+  classifyTabActivity,
+  DEFAULT_PRODUCTIVE_DOMAINS,
+  DEFAULT_SOCIAL_DISTRACTING_DOMAINS,
+  type TabClassification,
+  type TabClassificationResult,
+} from "./tabClassifier";
+
 export { useFocusTimerAI, FocusTimerWithAI } from "./FocusTimerIntegrationExample";
 export {
   FocusTimerWithAIIntegration,

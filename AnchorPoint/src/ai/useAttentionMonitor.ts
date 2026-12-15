@@ -16,6 +16,7 @@ import type {
   SessionSummary,
   StartMonitoringOptions,
 } from "./attentionTypes";
+import { classifyTabActivity } from "./tabClassifier";
 
 export const DEFAULT_ATTENTION_CONFIG: AttentionConfig = {
   detectionFps: 8,
@@ -186,6 +187,7 @@ export function useAttentionMonitor(
   const streamRef = useRef<MediaStream | null>(null);
   const faceLandmarkerRef = useRef<FaceLandmarker | null>(null);
   const detectionIntervalRef = useRef<number | null>(null);
+  const tabCheckIntervalRef = useRef<number | null>(null);
   const audioNotificationRef = useRef(new AudioNotification());
 
   const configRef = useRef<AttentionConfig>(config);
@@ -201,9 +203,12 @@ export function useAttentionMonitor(
   const noFaceStartRef = useRef<number>(0);
   const headPoseStartRef = useRef<number>(0);
   const drowsinessStartRef = useRef<number>(0);
+  const distractingTabStartRef = useRef<number>(0);
   const lastNotificationTimeRef = useRef<number>(0);
   const lastVideoTimestampRef = useRef<number>(0);
-  const blurTimerRef = useRef<number | null>(null);
+
+  const canInspectTabs =
+    typeof chrome !== "undefined" && Boolean(chrome.tabs?.query);
 
   // Ref metrik real-time untuk integrasi telemetri & preview
   const liveMetricsRef = useRef<LiveAttentionMetrics>({
@@ -213,6 +218,8 @@ export function useAttentionMonitor(
     ear: null,
     headPose: null,
     lastReason: null,
+    activeTabDomain: null,
+    isActiveTabDistracting: false,
   });
 
   const distractionLogRef = useRef<DistractionRecord[]>([]);
@@ -267,6 +274,7 @@ export function useAttentionMonitor(
       noFaceStartRef.current = 0;
       headPoseStartRef.current = 0;
       drowsinessStartRef.current = 0;
+      distractingTabStartRef.current = 0;
       lastNotificationTimeRef.current = now;
 
       liveMetricsRef.current.lastReason = reason;
@@ -299,6 +307,21 @@ export function useAttentionMonitor(
       }
       if (cfg.enableNotifications !== false) {
         onNotificationRef.current(message, "warning", reason);
+        if (
+          typeof document !== "undefined" &&
+          document.hidden &&
+          "Notification" in window &&
+          Notification.permission === "granted"
+        ) {
+          try {
+            new Notification("AnchorPoint · Focus Drifted", {
+              body: message,
+              tag: "anchorpoint-attention",
+            });
+          } catch {
+            // ignore notification errors
+          }
+        }
       }
     },
     [updateAttentionState],
@@ -560,6 +583,62 @@ export function useAttentionMonitor(
   const detectFrameRef = useRef(detectFrame);
   detectFrameRef.current = detectFrame;
 
+  const inspectActiveTab = useCallback(async () => {
+    if (!isMonitoringRef.current || !canInspectTabs) return;
+
+    try {
+      const tabs = await chrome.tabs.query({
+        active: true,
+        lastFocusedWindow: true,
+      });
+      if (!isMonitoringRef.current) return;
+
+      const tab = tabs[0];
+      const cfg = configRef.current;
+      const result = classifyTabActivity({
+        url: tab?.url,
+        title: tab?.title,
+        distractingDomains: cfg.distractingDomains,
+        productiveDomains: cfg.productiveDomains,
+      });
+
+      liveMetricsRef.current.activeTabDomain = result.domain;
+      liveMetricsRef.current.isActiveTabDistracting =
+        result.classification === "distracting";
+
+      if (result.classification === "distracting") {
+        const now = Date.now();
+        if (distractingTabStartRef.current === 0) {
+          distractingTabStartRef.current = now;
+        } else if (
+          now - distractingTabStartRef.current >= cfg.distractionBufferMs
+        ) {
+          const siteLabel = result.reasonLabel ?? "a distracting site";
+          triggerDistraction(
+            "tab_switch",
+            `Focus drifted! Return to your session. (Opened ${siteLabel})`,
+          );
+        }
+        return;
+      }
+
+      // Tab produktif / belajar (Docs, Notion, GitHub, PDF, dll.) atau tab netral: tidak diberi warning
+      distractingTabStartRef.current = 0;
+      if (
+        cameraStatusRef.current !== "active" &&
+        attentionStateRef.current !== "focused"
+      ) {
+        updateAttentionState("focused");
+        liveMetricsRef.current.lastReason = null;
+      }
+    } catch {
+      // ignore tab query errors
+    }
+  }, [canInspectTabs, triggerDistraction, updateAttentionState]);
+
+  const inspectActiveTabRef = useRef(inspectActiveTab);
+  inspectActiveTabRef.current = inspectActiveTab;
+
   const stopMonitoring = useCallback(() => {
     sessionTokenRef.current += 1;
     isMonitoringRef.current = false;
@@ -568,15 +647,18 @@ export function useAttentionMonitor(
       window.clearInterval(detectionIntervalRef.current);
       detectionIntervalRef.current = null;
     }
-    if (blurTimerRef.current !== null) {
-      window.clearTimeout(blurTimerRef.current);
-      blurTimerRef.current = null;
+    if (tabCheckIntervalRef.current !== null) {
+      window.clearInterval(tabCheckIntervalRef.current);
+      tabCheckIntervalRef.current = null;
     }
 
     stopCamera();
     noFaceStartRef.current = 0;
     headPoseStartRef.current = 0;
     drowsinessStartRef.current = 0;
+    distractingTabStartRef.current = 0;
+    liveMetricsRef.current.activeTabDomain = null;
+    liveMetricsRef.current.isActiveTabDistracting = false;
     updateAttentionState("idle");
   }, [stopCamera, updateAttentionState]);
 
@@ -594,9 +676,16 @@ export function useAttentionMonitor(
       sessionStartRef.current = Date.now();
       setError(null);
 
+      if (canInspectTabs && tabCheckIntervalRef.current === null) {
+        tabCheckIntervalRef.current = window.setInterval(() => {
+          void inspectActiveTabRef.current();
+        }, 1000);
+      }
+
       if (!useCamera) {
         updateCameraStatus("idle");
         updateAttentionState("monitoring_no_camera");
+        if (canInspectTabs) void inspectActiveTabRef.current();
         return;
       }
 
@@ -624,8 +713,11 @@ export function useAttentionMonitor(
         if (cameraOk) stopCamera();
         updateAttentionState("monitoring_no_camera");
       }
+
+      if (canInspectTabs) void inspectActiveTabRef.current();
     },
     [
+      canInspectTabs,
       initializeFaceLandmarker,
       setupCamera,
       stopCamera,
@@ -634,84 +726,68 @@ export function useAttentionMonitor(
     ],
   );
 
-  // Multi-signal tab switching & window blur selama sesi timer berjalan
+  // Deteksi tab cerdas: hanya beri warning jika tab yang dibuka adalah media sosial / daftar distraksi.
+  // Membuka Google Docs, materi belajar, atau tab produktif lainnya tidak memicu warning.
   useEffect(() => {
-    const clearPendingBlur = () => {
-      if (blurTimerRef.current !== null) {
-        window.clearTimeout(blurTimerRef.current);
-        blurTimerRef.current = null;
-      }
-    };
-
-    const isExtensionViewFocused = (): boolean => {
-      try {
-        if (
-          typeof chrome !== "undefined" &&
-          chrome.extension &&
-          typeof chrome.extension.getViews === "function"
-        ) {
-          const views = chrome.extension.getViews();
-          return views.some(
-            (v) => v !== window && Boolean(v.document?.hasFocus?.()),
-          );
-        }
-      } catch {
-        // ignore extension view inspection errors
-      }
-      return false;
-    };
-
     const onVisibilityChange = () => {
       if (!isMonitoringRef.current) return;
-      if (document.hidden) {
-        clearPendingBlur();
-        triggerDistraction(
-          "tab_switch",
-          "Focus drifted! Return to your session. (Switched tabs)",
-        );
-      } else if (cameraStatusRef.current !== "active") {
+      if (canInspectTabs) {
+        void inspectActiveTabRef.current();
+        return;
+      }
+      if (!document.hidden && cameraStatusRef.current !== "active") {
         updateAttentionState("focused");
       }
     };
 
-    const onWindowBlur = () => {
-      if (!isMonitoringRef.current) return;
-      if (cameraStatusRef.current === "requesting") return;
-      clearPendingBlur();
-
-      const graceMs = Math.max(0, configRef.current.windowBlurGraceMs ?? 1500);
-      blurTimerRef.current = window.setTimeout(() => {
-        blurTimerRef.current = null;
-        if (!isMonitoringRef.current) return;
-        if (document.hasFocus() || document.hidden) return;
-        if (cameraStatusRef.current === "requesting") return;
-        if (isExtensionViewFocused()) return;
-
-        triggerDistraction(
-          "window_blur",
-          "Focus drifted! Return to your session. (Switched window)",
-        );
-      }, graceMs);
-    };
-
     const onWindowFocus = () => {
-      clearPendingBlur();
       if (!isMonitoringRef.current) return;
+      if (canInspectTabs) {
+        void inspectActiveTabRef.current();
+        return;
+      }
       if (cameraStatusRef.current !== "active") {
         updateAttentionState("focused");
       }
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
-    return () => {
-      clearPendingBlur();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("blur", onWindowBlur);
-      window.removeEventListener("focus", onWindowFocus);
+
+    const onTabActivated = () => {
+      if (isMonitoringRef.current) void inspectActiveTabRef.current();
     };
-  }, [triggerDistraction, updateAttentionState]);
+    const onTabUpdated = (
+      _tabId: number,
+      changeInfo: { url?: string; status?: string },
+    ) => {
+      if (
+        isMonitoringRef.current &&
+        (changeInfo.url || changeInfo.status === "complete")
+      ) {
+        void inspectActiveTabRef.current();
+      }
+    };
+    const onWindowFocusChanged = () => {
+      if (isMonitoringRef.current) void inspectActiveTabRef.current();
+    };
+
+    if (canInspectTabs) {
+      chrome.tabs.onActivated?.addListener(onTabActivated);
+      chrome.tabs.onUpdated?.addListener(onTabUpdated);
+      chrome.windows?.onFocusChanged?.addListener(onWindowFocusChanged);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWindowFocus);
+      if (canInspectTabs) {
+        chrome.tabs.onActivated?.removeListener(onTabActivated);
+        chrome.tabs.onUpdated?.removeListener(onTabUpdated);
+        chrome.windows?.onFocusChanged?.removeListener(onWindowFocusChanged);
+      }
+    };
+  }, [canInspectTabs, updateAttentionState]);
 
   useEffect(() => {
     return () => {
@@ -779,6 +855,7 @@ export function useAttentionMonitor(
     lastDistractionMessage,
     distractionLog,
     audioMuted,
+    canInspectTabs,
     error,
 
     videoRef,
