@@ -75,7 +75,7 @@ export function AttentionNotification({
           card: "border-amber-400/45 bg-[#0f1617]/95 text-zinc-100",
           badge: "border-amber-400/40 bg-amber-400/15 text-amber-300",
           bar: "bg-amber-400",
-          title: "Peringatan Fokus",
+          title: "Focus Alert",
           icon: "⚠",
         };
       case "error":
@@ -83,7 +83,7 @@ export function AttentionNotification({
           card: "border-rose-400/45 bg-[#160f11]/95 text-zinc-100",
           badge: "border-rose-400/40 bg-rose-500/15 text-rose-200",
           bar: "bg-rose-400",
-          title: "Info Kamera",
+          title: "Camera Info",
           icon: "!",
         };
       default:
@@ -161,7 +161,7 @@ export function AttentionNotification({
                       prev.filter((n) => n.id !== notif.id),
                     )
                   }
-                  aria-label="Tutup notifikasi"
+                  aria-label="Dismiss notification"
                   className="grid size-6 cursor-pointer place-items-center rounded-full border border-white/10 bg-white/5 text-[0.5938rem] text-zinc-400 hover:text-zinc-100"
                 >
                   ✕

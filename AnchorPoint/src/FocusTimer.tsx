@@ -467,25 +467,25 @@ export default function FocusTimer({
                       }
                     />
                     {aiMonitor.attentionState === "focused"
-                      ? "AI: Fokus"
+                      ? "AI: Focused"
                       : aiMonitor.attentionState === "distracted"
-                        ? `AI: Tidak Fokus${
+                        ? `AI: Distracted${
                             aiMonitor.lastDistractionReason
                               ? ` · ${DISTRACTION_REASON_LABELS[aiMonitor.lastDistractionReason]}`
                               : ""
                           }`
                         : aiMonitor.attentionState === "monitoring_no_camera"
-                          ? "AI: Fallback Tab Switch"
+                          ? "AI: Tab Switch Fallback"
                           : aiMonitor.attentionState === "monitoring"
                             ? aiMonitor.cameraStatus === "requesting"
-                              ? "Meminta izin kamera…"
-                              : "AI: Memulai…"
+                              ? "Requesting camera access…"
+                              : "AI: Starting…"
                             : "AI: Standby"}
                   </span>
 
                   {(running || aiMonitor.distractionCount > 0) && (
                     <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[0.5625rem] font-medium text-zinc-300">
-                      Gangguan: {aiMonitor.distractionCount}×
+                      Distractions: {aiMonitor.distractionCount}×
                     </span>
                   )}
                 </div>
@@ -506,8 +506,8 @@ export default function FocusTimer({
                     onClick={aiMonitor.onToggleAudioMute}
                     aria-label={
                       aiMonitor.audioMuted
-                        ? "Aktifkan suara notifikasi"
-                        : "Bisukan suara notifikasi"
+                        ? "Unmute alert sound"
+                        : "Mute alert sound"
                     }
                     className={`cursor-pointer rounded-full border px-2.5 py-1 text-[0.5625rem] font-semibold ${SMOOTH_TRANSITION} ${
                       aiMonitor.audioMuted
@@ -542,11 +542,10 @@ export default function FocusTimer({
                   </div>
                   <div className="text-[0.5625rem] leading-relaxed text-muted">
                     <b className="block text-zinc-200">
-                      Preview Kamera (Opsional)
+                      Camera Preview (Optional)
                     </b>
-                    Deteksi wajah, arah kepala, dan kedipan mata diproses 100%
-                    lokal di browser. Video tidak pernah disimpan atau dikirim ke
-                    server.
+                    Face, head-pose, and blink detection run 100% locally in
+                    your browser. Video is never saved or sent to any server.
                   </div>
                 </div>
               )}
@@ -569,16 +568,16 @@ export default function FocusTimer({
                   id="session-summary-title"
                   className="text-[0.875rem] font-semibold text-zinc-100"
                 >
-                  Ringkasan Sesi Fokus
+                  Focus Session Summary
                 </h2>
                 <p className="mt-0.5 text-[0.5625rem] text-muted">
-                  Evaluasi perhatian selama sesi belajar berlangsung.
+                  Attention overview from your focus session.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onDismissSummary?.()}
-                aria-label="Tutup ringkasan"
+                aria-label="Close summary"
                 className={`${ROUND_BTN} size-6 text-[0.625rem] text-zinc-300`}
               >
                 ✕
@@ -588,7 +587,7 @@ export default function FocusTimer({
             <div className="mt-3 grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
                 <small className="block text-[0.5312rem] text-muted">
-                  Durasi
+                  Duration
                 </small>
                 <strong className="mt-0.5 block text-[0.875rem] font-semibold text-zinc-100 tabular-nums">
                   {Math.floor(sessionSummary.sessionDurationMs / 60000)}m{" "}
@@ -598,7 +597,7 @@ export default function FocusTimer({
               </div>
               <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
                 <small className="block text-[0.5312rem] text-muted">
-                  Efisiensi
+                  Efficiency
                 </small>
                 <strong className="mt-0.5 block text-[0.875rem] font-semibold text-accent tabular-nums">
                   {sessionSummary.focusEfficiency}%
@@ -606,7 +605,7 @@ export default function FocusTimer({
               </div>
               <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
                 <small className="block text-[0.5312rem] text-muted">
-                  Distracted
+                  Distractions
                 </small>
                 <strong className="mt-0.5 block text-[0.875rem] font-semibold text-amber-300 tabular-nums">
                   {sessionSummary.distractionCount}×
@@ -617,18 +616,18 @@ export default function FocusTimer({
             <div className="mt-3 rounded-xl border border-white/8 bg-black/30 p-3">
               <div className="flex items-center justify-between text-[0.5625rem]">
                 <span className="font-semibold text-zinc-200">
-                  Detail Kejadian Tidak Fokus
+                  Distraction Breakdown
                 </span>
                 <span className="text-muted">
                   {sessionSummary.hasCamera
-                    ? "Kamera + Tab Detection"
-                    : "Fallback Tab Detection"}
+                    ? "Camera + Tab Detection"
+                    : "Tab Detection Fallback"}
                 </span>
               </div>
 
               {sessionSummary.distractionCount === 0 ? (
                 <p className="mt-2 text-[0.5625rem] text-accent">
-                  Tidak ada gangguan tercatat pada sesi ini. Pertahankan!
+                  No distractions recorded during this session. Great work!
                 </p>
               ) : (
                 <ul className="mt-2 grid gap-1.5 text-[0.5625rem]">
@@ -659,7 +658,7 @@ export default function FocusTimer({
               onClick={() => onDismissSummary?.()}
               className={`mt-3 w-full cursor-pointer rounded-xl border border-accent/55 bg-accent/20 py-2 text-[0.625rem] font-semibold text-accent hover:bg-accent/30 ${SMOOTH_TRANSITION}`}
             >
-              Tutup Ringkasan
+              Close Summary
             </button>
           </div>
         )}
