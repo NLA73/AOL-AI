@@ -134,6 +134,7 @@ export interface AttentionMonitorAPI {
   ) => void;
 
   resetCounters: () => void;
+  acknowledgeTabContinue: () => void;
   getLiveMetrics: () => LiveAttentionMetrics;
   getSessionSummary: () => SessionSummary;
 }

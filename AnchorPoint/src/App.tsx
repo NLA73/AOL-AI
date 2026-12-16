@@ -1911,6 +1911,48 @@ function MainApp() {
     });
   };
 
+  const triggerActiveTabFullscreenPause = useCallback(async (): Promise<boolean> => {
+    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+      return new Promise<boolean>((resolve) => {
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: "ANCHORPOINT_SHOW_FULLSCREEN_WARNING",
+              title: "AnchorPoint · Focus Drifted",
+              message: "Return to your focus session.",
+              taskTitle:
+                timerModeRef.current === "task" ? activeTask?.title : undefined,
+            },
+            (res?: { shownFullscreen?: boolean }) => {
+              if (chrome.runtime.lastError) {
+                resolve(false);
+                return;
+              }
+              resolve(Boolean(res?.shownFullscreen));
+            },
+          );
+        } catch {
+          resolve(false);
+        }
+      });
+    }
+
+    if (attentionMonitorRef.current.canInspectTabs) {
+      window.postMessage(
+        {
+          source: "anchorpoint-app",
+          type: "SHOW_FULLSCREEN_WARNING",
+          title: "AnchorPoint · Focus Drifted",
+          message: "Return to your focus session.",
+        },
+        window.location.origin,
+      );
+      return true;
+    }
+
+    return false;
+  }, [activeTask?.title]);
+
   nudgeSampleRef.current = (sample: AiAnalysisSample) => {
     if (!timerRunning || timerPhase !== "focus") return;
 
@@ -1940,7 +1982,21 @@ function MainApp() {
       return;
     }
 
-    if (nudge.level === 3) pauseTimerForNudge(liveRemaining);
+    if (nudge.level === 3) {
+      pauseTimerForNudge(liveRemaining);
+      publishNudge(nudge);
+      return;
+    }
+
+    if (sample.state === "distracted") {
+      void triggerActiveTabFullscreenPause().then((shownFullscreen) => {
+        if (!shownFullscreen) {
+          publishNudge(nudge);
+        }
+      });
+      return;
+    }
+
     publishNudge(nudge);
   };
 
@@ -1950,7 +2006,8 @@ function MainApp() {
     host?: string,
   ) => {
     if (action === "continued") {
-      // Opened a distracting site anyway → counts as a drift.
+      // Opened a distracting site anyway → counts as a drift and starts cooldown cleanly.
+      attentionMonitorRef.current.acknowledgeTabContinue();
       if (!timerRunning || timerPhase !== "focus") return;
       const liveRemaining = targetEndTime
         ? Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000))
@@ -1967,8 +2024,8 @@ function MainApp() {
         },
       );
       nudgeEngine.current = state;
-      if (nudge) {
-        if (nudge.level === 3) pauseTimerForNudge(liveRemaining);
+      if (nudge?.level === 3) {
+        pauseTimerForNudge(liveRemaining);
         publishNudge(nudge);
       }
       return;

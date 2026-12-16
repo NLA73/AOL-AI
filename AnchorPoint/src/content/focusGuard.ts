@@ -4,6 +4,7 @@
  * when a tab on the distracting-sites list is opened / switched to.
  * (Drift nudges themselves are shown in the extension popup window.)
  */
+import { classifyTabActivity, normalizeDomain } from "../ai/tabClassifier";
 import { hideSitePause, showSitePause } from "../nudge/overlay";
 import {
   NUDGE_KEYS,
@@ -26,7 +27,6 @@ const DEFAULT_SITES = [
   "reddit.com",
 ];
 const log = (...a: unknown[]) => console.info("[AnchorPoint]", ...a);
-const PASS_MS = 10 * 60 * 1000; // "Continue anyway" is remembered per tab for 10 min
 
 interface TimerLike {
   timerRunning?: boolean;
@@ -35,19 +35,6 @@ interface TimerLike {
   selectedTaskId?: string;
   targetEndTime?: number | null;
 }
-
-const normalizeDomain = (raw: unknown) =>
-  String(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .split("/")[0];
-
-const hostMatches = (host: string, domains: string[]) => {
-  const h = host.toLowerCase().replace(/^www\./, "");
-  return domains.some((d) => d && (h === d || h.endsWith(`.${d}`)));
-};
 
 const isSessionActive = (t?: TimerLike) =>
   !!t &&
@@ -73,66 +60,76 @@ function sendAction(nudgeId: string, action: NudgeAction, host?: string) {
 
 /* ----------------------------- site pause gate ---------------------------- */
 
-const passKey = (host: string) => `anchorpoint.pass.${host}`;
-
-function passedRecently(host: string): boolean {
-  try {
-    const t = Number(sessionStorage.getItem(passKey(host)));
-    return Number.isFinite(t) && Date.now() - t < PASS_MS;
-  } catch {
-    return false;
-  }
-}
-
-function markPassed(host: string) {
-  try {
-    sessionStorage.setItem(passKey(host), String(Date.now()));
-  } catch {
-    // ignore
-  }
-}
-
+let passedThisVisit = false;
 let pauseShown = false;
 let checking = false;
 
-async function maybeShowSitePause() {
+async function maybeShowSitePause(force = false, forcedTaskTitle?: string) {
+  if (isLocalAnchorPointHost()) return;
   if (pauseShown || checking || document.visibilityState !== "visible") return;
   const host = location.hostname;
   if (!host) return;
-  if (passedRecently(host)) return log(`pause skipped: ${host} already passed`);
+  if (force) passedThisVisit = false;
+  if (!force && passedThisVisit) {
+    return log(`pause skipped: ${host} already allowed this visit`);
+  }
 
   checking = true;
   try {
-    const items = await chrome.storage.local.get([
-      KEYS.timer,
-      KEYS.settingsData,
-      KEYS.tasks,
-    ]);
-    const timer = items[KEYS.timer] as TimerLike | undefined;
-    if (!isSessionActive(timer))
-      return log("pause skipped: no running focus session", timer);
+    let taskTitle = forcedTaskTitle;
 
-    const cfg = (items[KEYS.settingsData] as { distractingSites?: unknown })
-      ?.distractingSites as
-      | { sites?: unknown; pauseBeforeOpening?: boolean }
-      | undefined;
-    if (cfg?.pauseBeforeOpening === false)
-      return log("pause skipped: setting is off");
+    if (!force) {
+      const items = await chrome.storage.local.get([
+        KEYS.timer,
+        KEYS.settingsData,
+        KEYS.tasks,
+      ]);
+      const timer = items[KEYS.timer] as TimerLike | undefined;
+      if (!isSessionActive(timer))
+        return log("pause skipped: no running focus session", timer);
 
-    const sites =
-      Array.isArray(cfg?.sites) && cfg.sites.length > 0
-        ? (cfg.sites as unknown[])
-        : DEFAULT_SITES;
-    if (!hostMatches(host, sites.map(normalizeDomain)))
-      return log(`pause skipped: ${host} not in list`, sites);
+      const cfg = (items[KEYS.settingsData] as { distractingSites?: unknown })
+        ?.distractingSites as
+        | { sites?: unknown; pauseBeforeOpening?: boolean }
+        | undefined;
+      if (cfg?.pauseBeforeOpening === false)
+        return log("pause skipped: setting is off");
 
-    const tasks = items[KEYS.tasks] as
-      | { id: string; title: string }[]
-      | undefined;
-    const taskTitle =
-      timer?.timerMode === "task"
-        ? tasks?.find((t) => t.id === timer.selectedTaskId)?.title
-        : undefined;
+      const sites =
+        Array.isArray(cfg?.sites) && cfg.sites.length > 0
+          ? (cfg.sites as unknown[]).map((s) => normalizeDomain(String(s)))
+          : DEFAULT_SITES;
+      const classified = classifyTabActivity({
+        url: location.href,
+        distractingDomains: sites,
+      });
+      if (classified.classification !== "distracting")
+        return log(`pause skipped: ${host} not distracting`, sites);
+
+      if (!taskTitle) {
+        const tasks = items[KEYS.tasks] as
+          | { id: string; title: string }[]
+          | undefined;
+        taskTitle =
+          timer?.timerMode === "task"
+            ? tasks?.find((t) => t.id === timer.selectedTaskId)?.title
+            : undefined;
+      }
+    } else if (!taskTitle) {
+      try {
+        const items = await chrome.storage.local.get([KEYS.timer, KEYS.tasks]);
+        const timer = items[KEYS.timer] as TimerLike | undefined;
+        const tasks = items[KEYS.tasks] as
+          | { id: string; title: string }[]
+          | undefined;
+        taskTitle =
+          timer?.timerMode === "task"
+            ? tasks?.find((t) => t.id === timer.selectedTaskId)?.title
+            : undefined;
+      } catch {
+        // ignore storage errors on forced warning
+      }
+    }
 
     pauseShown = true;
     showSitePause({
@@ -140,11 +137,12 @@ async function maybeShowSitePause() {
       taskTitle,
       seconds: 5,
       onContinue: () => {
-        markPassed(host);
+        passedThisVisit = true;
         pauseShown = false;
         sendAction("", "continued", host);
       },
       onBack: () => {
+        passedThisVisit = false;
         pauseShown = false;
         sendAction("", "avoided");
         if (history.length > 1) history.back();
@@ -238,6 +236,17 @@ function setupLocalhostBridge() {
       return;
     }
 
+    if (data.type === "SHOW_FULLSCREEN_WARNING") {
+      void chrome.runtime
+        .sendMessage({
+          type: "ANCHORPOINT_SHOW_FULLSCREEN_WARNING",
+          title: data.title,
+          message: data.message,
+        })
+        .catch(() => {});
+      return;
+    }
+
     if (data.type === "QUERY_ACTIVE_TAB" && data.requestId) {
       chrome.runtime.sendMessage(
         { type: "ANCHORPOINT_GET_ACTIVE_TAB" },
@@ -280,27 +289,52 @@ function setupLocalhostBridge() {
 log(`content script loaded on ${location.hostname}`);
 
 try {
-  setupLocalhostBridge();
+  const guardWin = window as unknown as {
+    __anchorpointFocusGuardLoaded?: boolean;
+  };
+  if (!guardWin.__anchorpointFocusGuardLoaded) {
+    guardWin.__anchorpointFocusGuardLoaded = true;
+    setupLocalhostBridge();
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
 
-    if (changes[KEYS.timer]) {
-      const next = changes[KEYS.timer].newValue as TimerLike | undefined;
-      if (isSessionActive(next)) {
-        void maybeShowSitePause();
-      } else if (pauseShown) {
-        hideSitePause();
-        pauseShown = false;
+      if (changes[KEYS.timer]) {
+        const next = changes[KEYS.timer].newValue as TimerLike | undefined;
+        if (isSessionActive(next)) {
+          void maybeShowSitePause();
+        } else if (pauseShown) {
+          hideSitePause();
+          pauseShown = false;
+        }
       }
-    }
-  });
+    });
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void maybeShowSitePause();
-  });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        passedThisVisit = false;
+        return;
+      }
+      if (document.visibilityState === "visible") void maybeShowSitePause();
+    });
 
-  void maybeShowSitePause();
+    chrome.runtime.onMessage?.addListener(
+      (
+        msg: { type?: string; force?: boolean; taskTitle?: string },
+        _sender: chrome.runtime.MessageSender,
+        sendResponse: (response?: unknown) => void,
+      ) => {
+        if (msg?.type === "ANCHORPOINT_SHOW_SITE_PAUSE") {
+          void maybeShowSitePause(msg.force ?? true, msg.taskTitle);
+          sendResponse({ ok: true });
+          return false;
+        }
+        return false;
+      },
+    );
+
+    void maybeShowSitePause();
+  }
 } catch {
   // not running as an extension
 }

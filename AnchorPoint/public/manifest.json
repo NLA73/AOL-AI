@@ -17,8 +17,8 @@
       "128": "Logo.png"
     }
   },
-  "permissions": ["storage", "tabs", "notifications"],
-  "host_permissions": ["https://anchorpoint-backend.vercel.app/*"],
+  "permissions": ["storage", "tabs", "notifications", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
     "service_worker": "background.js"
   },

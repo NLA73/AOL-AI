@@ -332,44 +332,81 @@ export function useAttentionMonitor(
       if (cfg.enableNotifications !== false) {
         onNotificationRef.current(message, "warning", reason);
         if (typeof document !== "undefined" && document.hidden) {
-          if (typeof chrome !== "undefined" && chrome.notifications?.create) {
-            try {
-              chrome.notifications.create(
-                `anchorpoint-attn-${now}`,
+          const sendSystemNotification = () => {
+            if (typeof chrome !== "undefined" && chrome.notifications?.create) {
+              try {
+                chrome.notifications.create(
+                  `anchorpoint-attn-${now}`,
+                  {
+                    type: "basic",
+                    iconUrl: chrome.runtime.getURL("Logo.png"),
+                    title: "AnchorPoint · Focus Drifted",
+                    message,
+                    priority: 2,
+                  },
+                  () => void chrome.runtime.lastError,
+                );
+              } catch {
+                // ignore notification errors
+              }
+            } else if (bridgeReadyRef.current) {
+              window.postMessage(
                 {
-                  type: "basic",
-                  iconUrl: chrome.runtime.getURL("Logo.png"),
+                  source: "anchorpoint-app",
+                  type: "NOTIFY",
                   title: "AnchorPoint · Focus Drifted",
                   message,
-                  priority: 2,
                 },
-                () => void chrome.runtime.lastError,
+                window.location.origin,
               );
-            } catch {
-              // ignore notification errors
+            } else if (
+              "Notification" in window &&
+              Notification.permission === "granted"
+            ) {
+              try {
+                new Notification("AnchorPoint · Focus Drifted", {
+                  body: message,
+                  tag: "anchorpoint-attention",
+                });
+              } catch {
+                // ignore notification errors
+              }
             }
-          } else if (bridgeReadyRef.current) {
-            window.postMessage(
-              {
-                source: "anchorpoint-app",
-                type: "NOTIFY",
-                title: "AnchorPoint · Focus Drifted",
-                message,
-              },
-              window.location.origin,
-            );
-          } else if (
-            "Notification" in window &&
-            Notification.permission === "granted"
-          ) {
-            try {
-              new Notification("AnchorPoint · Focus Drifted", {
-                body: message,
-                tag: "anchorpoint-attention",
-              });
-            } catch {
-              // ignore notification errors
+          };
+
+          if (reason === "tab_switch") {
+            if (hasChromeTabs && chrome.runtime?.sendMessage) {
+              try {
+                chrome.runtime.sendMessage(
+                  {
+                    type: "ANCHORPOINT_SHOW_FULLSCREEN_WARNING",
+                    title: "AnchorPoint · Focus Drifted",
+                    message,
+                  },
+                  (res?: { shownFullscreen?: boolean }) => {
+                    if (chrome.runtime.lastError || !res?.shownFullscreen) {
+                      sendSystemNotification();
+                    }
+                  },
+                );
+              } catch {
+                sendSystemNotification();
+              }
+            } else if (bridgeReadyRef.current) {
+              window.postMessage(
+                {
+                  source: "anchorpoint-app",
+                  type: "SHOW_FULLSCREEN_WARNING",
+                  title: "AnchorPoint · Focus Drifted",
+                  message,
+                },
+                window.location.origin,
+              );
+            } else {
+              sendSystemNotification();
             }
+          } else {
+            sendSystemNotification();
           }
         }
       }
@@ -948,6 +985,11 @@ export function useAttentionMonitor(
     setDistractionLog([]);
   }, []);
 
+  const acknowledgeTabContinue = useCallback(() => {
+    lastNotificationTimeRef.current = Date.now();
+    distractingTabStartRef.current = 0;
+  }, []);
+
   const getLiveMetrics = useCallback((): LiveAttentionMetrics => {
     return { ...liveMetricsRef.current };
   }, []);
@@ -1009,6 +1051,7 @@ export function useAttentionMonitor(
     },
 
     resetCounters,
+    acknowledgeTabContinue,
     getLiveMetrics,
     getSessionSummary,
   };
