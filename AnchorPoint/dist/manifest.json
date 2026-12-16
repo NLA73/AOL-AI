@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "AnchorPoint",
+  "version": "1.0.0",
+  "description": "Focus timer & task assistant popup synced with AnchorPoint Dashboard and Settings.",
+  "icons": {
+    "16": "Logo.png",
+    "48": "Logo.png",
+    "128": "Logo.png"
+  },
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "AnchorPoint",
+    "default_icon": {
+      "16": "Logo.png",
+      "48": "Logo.png",
+      "128": "Logo.png"
+    }
+  },
+  "permissions": ["storage", "tabs", "notifications", "scripting"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["focusGuard.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  }
+}
