@@ -330,7 +330,9 @@ async function compressCoverImage(file: File): Promise<string> {
     }
   }
 
-  throw new Error("Image is too large even after compression. Use an image under 1MB.");
+  throw new Error(
+    "Image is too large even after compression. Use an image under 1MB.",
+  );
 }
 
 function TaskEditorModal({
@@ -1071,9 +1073,15 @@ export default function TodoList({
                       type="button"
                       disabled={Boolean(activeRunningTaskId) || isDone}
                       onClick={() => onStartTask?.(task)}
-                      className={`cursor-pointer rounded-lg border border-accent/45 bg-accent/15 py-1 text-[0.5rem] font-semibold text-accent hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION}`}
+                      className={`cursor-pointer rounded-lg border py-1 text-[0.5rem] font-semibold disabled:cursor-not-allowed ${SMOOTH_TRANSITION} ${
+                        activeRunningTaskId === task.id
+                          ? "border-amber-400/45 bg-amber-400/15 text-amber-300"
+                          : "border-accent/45 bg-accent/15 text-accent hover:bg-accent/25 disabled:opacity-45"
+                      }`}
                     >
-                      {activeRunningTaskId === task.id ? "In Progress" : "▶ Start"}
+                      {activeRunningTaskId === task.id
+                        ? "In Progress"
+                        : "▶ Start"}
                     </button>
                     <button
                       type="button"
