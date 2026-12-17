@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import logo from "./assets/Logo&name.png";
+import anchorLogo from "./assets/Logo.png";
 
 export interface AuthBarContextValue {
   isAuthenticated: boolean;
@@ -36,7 +37,7 @@ export type NavKey = "home" | "todo" | "timer" | "insights" | "settings";
 export const NAV: { key: NavKey; label: string; icon: string }[] = [
   { key: "home", label: "Home", icon: "⌂" },
   { key: "todo", label: "To-Do List", icon: "☰" },
-  { key: "timer", label: "Focus Timer", icon: "◔" },
+  { key: "timer", label: "Free Timer", icon: "◔" },
   { key: "insights", label: "Insights", icon: "▥" },
   { key: "settings", label: "Settings", icon: "⚙" },
 ];
@@ -224,9 +225,109 @@ export function AppShell({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, onMenuToggle]);
 
+  const renderAuthControls = () =>
+    authBar && (
+      <div className="flex items-center gap-2">
+        {authBar.isAuthenticated ? (
+          <>
+            <span
+              title={authBar.email ?? user.name}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-2.5 py-0.5 text-[0.5625rem] text-zinc-200"
+            >
+              <span className="grid size-4 place-items-center rounded-full bg-accent/20 text-[0.5rem] font-semibold text-accent">
+                {user.initial}
+              </span>
+              <span className="max-w-28 truncate">{user.name}</span>
+              {authBar.planTier && (
+                <span
+                  className={`rounded-full px-1.5 py-0.25 text-[0.4688rem] font-semibold uppercase ${
+                    authBar.planTier === "pro"
+                      ? "bg-amber-400/20 text-amber-300"
+                      : "bg-white/10 text-zinc-300"
+                  }`}
+                >
+                  {authBar.planTier}
+                </span>
+              )}
+            </span>
+            {authBar.syncing && (
+              <span className="text-[0.5rem] text-accent">Syncing…</span>
+            )}
+            {resolvedSignOut && (
+              <button
+                type="button"
+                onClick={resolvedSignOut}
+                className={`cursor-pointer rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[0.5625rem] font-semibold text-zinc-300 hover:border-rose-400/40 hover:bg-rose-500/12 hover:text-rose-200 ${SMOOTH_TRANSITION}`}
+              >
+                Sign out
+              </button>
+            )}
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={authBar.onOpenAuth}
+            className={`cursor-pointer rounded-full border border-accent/45 bg-accent/15 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/25 ${SMOOTH_TRANSITION}`}
+          >
+            Sign in · Cloud Sync
+          </button>
+        )}
+      </div>
+    );
+
   return (
-    <div className="relative flex min-h-screen flex-col bg-bg bg-[radial-gradient(900px_400px_at_50%_-10%,rgba(45,212,191,.10),transparent_60%),radial-gradient(40rem_30rem_at_8%_28%,rgba(45,212,191,.07),transparent_70%)] p-3.5 font-sans text-xs text-zinc-100">
-      <div className="flex flex-1 items-stretch">
+    <div className="relative flex min-h-screen flex-col bg-bg bg-[radial-gradient(900px_400px_at_50%_-10%,rgba(45,212,191,.10),transparent_60%),radial-gradient(40rem_30rem_at_8%_28%,rgba(45,212,191,.07),transparent_70%)] p-3.5 font-sans text-xs text-zinc-100 md:px-6 md:py-3">
+      {/* Desktop Top Floating Pill Header */}
+      <header
+        className={`relative z-30 mx-auto mb-3 hidden w-full max-w-6xl shrink-0 items-center justify-between gap-4 rounded-full border border-white/10 bg-[#0d1413]/85 px-4 py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.45)] backdrop-blur-xl md:flex`}
+      >
+        <div className="flex items-center gap-2.5 pl-1">
+          <div className="grid size-8 place-items-center rounded-full border border-accent/35 bg-accent/15">
+            <img
+              src={anchorLogo}
+              alt="AnchorPoint"
+              className="size-4.5 object-contain select-none"
+              draggable={false}
+            />
+          </div>
+          <div className="leading-tight">
+            <div className="text-[0.6875rem] font-bold tracking-wider text-zinc-100">
+              ANCHORPOINT
+            </div>
+            <div className="text-[0.4688rem] font-medium tracking-widest text-muted uppercase">
+              ATTENTION ANALYSIS &amp; FOCUS
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex items-center gap-1" aria-label="Primary">
+          {NAV.map((n) => {
+            const active = n.key === activeNav;
+            return (
+              <button
+                key={n.key}
+                type="button"
+                onClick={() => onNavigate?.(n.key)}
+                className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[0.6875rem] font-medium ${SMOOTH_TRANSITION} ${
+                  active
+                    ? "border border-accent/30 bg-accent/15 text-zinc-100 shadow-[0_0_16px_rgba(45,212,191,0.12)]"
+                    : "border border-transparent text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                }`}
+              >
+                <em className={`not-italic ${active ? "text-accent" : "text-zinc-500"}`}>
+                  {n.icon}
+                </em>
+                {n.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="pr-1">{renderAuthControls()}</div>
+      </header>
+
+      {/* Mobile Sidebar + Header */}
+      <div className="flex flex-1 items-stretch md:hidden">
         <div
           aria-hidden={!open}
           className={`shrink-0 overflow-hidden ${SMOOTH_TRANSITION} ${
@@ -321,57 +422,7 @@ export function AppShell({
               <h1 className="flex flex-1 items-center gap-2 text-[0.8125rem] font-semibold">
                 <Dot /> {title}
               </h1>
-
-              {authBar && (
-                <div className="flex items-center gap-2">
-                  {authBar.isAuthenticated ? (
-                    <>
-                      <span
-                        title={authBar.email ?? user.name}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-2.5 py-0.5 text-[0.5625rem] text-zinc-200"
-                      >
-                        <span className="grid size-4 place-items-center rounded-full bg-accent/20 text-[0.5rem] font-semibold text-accent">
-                          {user.initial}
-                        </span>
-                        <span className="max-w-28 truncate">{user.name}</span>
-                        {authBar.planTier && (
-                          <span
-                            className={`rounded-full px-1.5 py-0.25 text-[0.4688rem] font-semibold uppercase ${
-                              authBar.planTier === "pro"
-                                ? "bg-amber-400/20 text-amber-300"
-                                : "bg-white/10 text-zinc-300"
-                            }`}
-                          >
-                            {authBar.planTier}
-                          </span>
-                        )}
-                      </span>
-                      {authBar.syncing && (
-                        <span className="text-[0.5rem] text-accent">
-                          Syncing…
-                        </span>
-                      )}
-                      {resolvedSignOut && (
-                        <button
-                          type="button"
-                          onClick={resolvedSignOut}
-                          className={`cursor-pointer rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[0.5625rem] font-semibold text-zinc-300 hover:border-rose-400/40 hover:bg-rose-500/12 hover:text-rose-200 ${SMOOTH_TRANSITION}`}
-                        >
-                          Sign out
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={authBar.onOpenAuth}
-                      className={`cursor-pointer rounded-full border border-accent/45 bg-accent/15 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/25 ${SMOOTH_TRANSITION}`}
-                    >
-                      Sign in · Cloud Sync
-                    </button>
-                  )}
-                </div>
-              )}
+              {renderAuthControls()}
             </header>
           </div>
 
@@ -380,6 +431,20 @@ export function AppShell({
           </div>
         </div>
       </div>
+
+      {/* Desktop Main Content */}
+      <main className="relative z-0 mx-auto hidden min-h-0 w-full max-w-6xl flex-1 flex-col md:flex">
+        {children}
+      </main>
+
+      {/* Desktop Bottom Privacy Footer */}
+      <footer className="mx-auto mt-2 hidden w-full max-w-6xl shrink-0 items-center justify-center gap-2 pb-1 text-[0.625rem] text-zinc-400 md:flex">
+        <Dot />
+        <span>
+          <strong className="font-semibold text-zinc-200">On-device privacy:</strong>{" "}
+          Camera video is processed locally on your device.
+        </span>
+      </footer>
     </div>
   );
 }

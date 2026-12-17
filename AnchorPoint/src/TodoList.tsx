@@ -30,6 +30,7 @@ export interface TodoListProps {
   user: { name: string; initial: string };
   tasks: TodoTaskItem[];
   todayIso?: string;
+  activeRunningTaskId?: string | null;
   activeNav?: NavKey;
   menuOpen?: boolean;
   onDeviceNote?: { title: string; subtitle: string };
@@ -822,6 +823,7 @@ export default function TodoList({
   user,
   tasks,
   todayIso = getLocalTodayIso(),
+  activeRunningTaskId = null,
   activeNav = "todo",
   menuOpen,
   onDeviceNote,
@@ -1047,8 +1049,9 @@ export default function TodoList({
                       </h2>
                       <button
                         type="button"
+                        disabled={activeRunningTaskId === task.id}
                         onClick={() => openEditModal(task)}
-                        className={`shrink-0 cursor-pointer rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[0.5rem] font-semibold text-zinc-200 hover:border-accent/45 hover:bg-accent/15 hover:text-accent ${SMOOTH_TRANSITION}`}
+                        className={`shrink-0 cursor-pointer rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 text-[0.5rem] font-semibold text-zinc-200 hover:border-accent/45 hover:bg-accent/15 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
                       >
                         Edit
                       </button>
@@ -1066,15 +1069,17 @@ export default function TodoList({
                   <div className="mt-auto grid grid-cols-3 gap-1 pt-0.5">
                     <button
                       type="button"
+                      disabled={Boolean(activeRunningTaskId) || isDone}
                       onClick={() => onStartTask?.(task)}
-                      className={`cursor-pointer rounded-lg border border-accent/45 bg-accent/15 py-1 text-[0.5rem] font-semibold text-accent hover:bg-accent/25 ${SMOOTH_TRANSITION}`}
+                      className={`cursor-pointer rounded-lg border border-accent/45 bg-accent/15 py-1 text-[0.5rem] font-semibold text-accent hover:bg-accent/25 disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION}`}
                     >
-                      ▶ Start
+                      {activeRunningTaskId === task.id ? "In Progress" : "▶ Start"}
                     </button>
                     <button
                       type="button"
+                      disabled={activeRunningTaskId === task.id}
                       onClick={() => onToggleDone?.(task.id)}
-                      className={`cursor-pointer rounded-lg border py-1 text-[0.5rem] font-semibold ${SMOOTH_TRANSITION} ${
+                      className={`cursor-pointer rounded-lg border py-1 text-[0.5rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
                         isDone
                           ? "border-amber-400/35 bg-amber-400/12 text-amber-200 hover:bg-amber-400/20"
                           : "border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/10"
@@ -1084,8 +1089,9 @@ export default function TodoList({
                     </button>
                     <button
                       type="button"
+                      disabled={activeRunningTaskId === task.id}
                       onClick={() => onRemoveTask?.(task.id)}
-                      className={`cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-1 text-[0.5rem] font-semibold text-zinc-300 hover:bg-rose-500/15 hover:text-rose-200 ${SMOOTH_TRANSITION}`}
+                      className={`cursor-pointer rounded-lg border border-white/10 bg-white/[0.04] py-1 text-[0.5rem] font-semibold text-zinc-300 hover:bg-rose-500/15 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION}`}
                     >
                       🗑 Del
                     </button>

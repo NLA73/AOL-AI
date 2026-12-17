@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AppShell, Dot, GlassCard, ROUND_BTN, type NavKey } from "./Shell";
+import { AppShell, Dot, type NavKey } from "./Shell";
 export type { NavKey };
 
 export type FocusLength = 15 | 25 | 35 | 45;
@@ -53,7 +53,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
   focusLength: 25,
   breakLength: 5,
   suggestRestAfterLongSessions: true,
-  restAfterMinutes: 50,
+  restAfterMinutes: 45,
   attentionCheck: {
     useCamera: true,
     sensitivity: "balanced",
@@ -66,31 +66,9 @@ export const DEFAULT_SETTINGS: SettingsData = {
     softChime: true,
     shortTextMessage: true,
     escalateIfDrifting: true,
-    remindAfterSec: 20,
+    remindAfterSec: 10,
   },
 };
-
-function SectionHeader({
-  title,
-  subtitle,
-}: {
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-start gap-2">
-      <div className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border border-accent/25 bg-accent/12 text-accent">
-        <Dot />
-      </div>
-      <div>
-        <h2 className="text-[0.6875rem] font-semibold leading-tight text-zinc-100">
-          {title}
-        </h2>
-        <p className="text-[0.5312rem] text-muted">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
 
 function Toggle({
   checked,
@@ -98,7 +76,7 @@ function Toggle({
   label,
 }: {
   checked: boolean;
-  onChange: (next: boolean) => void;
+  onChange: (checked: boolean) => void;
   label: string;
 }) {
   return (
@@ -108,22 +86,38 @@ function Toggle({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-4.5 w-8 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ${
         checked
-          ? "border-accent/60 bg-accent/80"
-          : "border-white/12 bg-white/10"
+          ? "border-accent/60 bg-accent/85"
+          : "border-white/15 bg-white/10"
       }`}
     >
       <span
-        className={`size-3 rounded-full bg-white shadow transition-transform ${
-          checked ? "translate-x-4" : "translate-x-0.5"
+        className={`inline-block size-4.5 rounded-full bg-white shadow transition-transform duration-200 ${
+          checked ? "translate-x-5.5" : "translate-x-0.5"
         }`}
       />
     </button>
   );
 }
 
-function PillOption({
+function Card({
+  children,
+  className = "",
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={`rounded-2xl border border-white/8 bg-[#121616]/90 p-5 shadow-[0_14px_34px_rgba(0,0,0,0.4)] backdrop-blur-xl ${className}`}
+    >
+      {children}
+    </section>
+  );
+}
+
+function PillButton({
   active,
   onClick,
   children,
@@ -136,10 +130,10 @@ function PillOption({
     <button
       type="button"
       onClick={onClick}
-      className={`cursor-pointer rounded-full border px-2 py-1 text-center text-[0.5625rem] font-semibold transition-colors ${
+      className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-[0.75rem] font-medium transition-all duration-150 ${
         active
-          ? "border-accent/55 bg-accent/18 text-accent"
-          : "border-white/8 bg-white/[0.035] text-zinc-300 hover:bg-white/8"
+          ? "border-accent/55 bg-accent/18 text-accent shadow-[0_0_12px_rgba(45,212,191,0.14)]"
+          : "border-white/8 bg-white/4 text-zinc-400 hover:border-white/15 hover:text-zinc-200"
       }`}
     >
       {children}
@@ -147,57 +141,19 @@ function PillOption({
   );
 }
 
-function CheckBoxRow({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`flex flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[0.5625rem] transition-colors ${
-        checked
-          ? "border-accent/35 bg-accent/10 text-zinc-100"
-          : "border-white/8 bg-white/[0.03] text-zinc-300 hover:bg-white/6"
-      }`}
-    >
-      <span>{label}</span>
-      <span
-        className={`grid size-3.5 place-items-center rounded border text-[0.5rem] font-bold ${
-          checked
-            ? "border-accent bg-accent text-zinc-950"
-            : "border-white/25 bg-transparent text-transparent"
-        }`}
-      >
-        ✓
-      </span>
-    </button>
-  );
-}
-
 const FOCUS_OPTIONS: FocusLength[] = [15, 25, 35, 45];
 const BREAK_OPTIONS: BreakLength[] = [5, 10, 15];
-
-const REMIND_AFTER_OPTIONS_SEC = [10, 20, 30, 60, 120, 300];
-
-const formatRemindAfter = (sec: number) =>
-  sec < 60 ? `${sec} sec` : `${Math.round(sec / 60)} min`;
-
-const SENSITIVITY_OPTIONS: {
-  key: AttentionSensitivity;
-  title: string;
-  desc: string;
-}[] = [
-  { key: "relaxed", title: "Relaxed", desc: "· only long drifts" },
-  { key: "balanced", title: "Balanced", desc: "· recommended" },
-  { key: "sensitive", title: "Sensitive", desc: "· catches short drifts" },
+const SENSITIVITY_OPTIONS: { value: AttentionSensitivity; label: string }[] = [
+  { value: "relaxed", label: "Relaxed" },
+  { value: "balanced", label: "Balanced" },
+  { value: "sensitive", label: "Sensitive" },
+];
+const REMIND_AFTER_OPTIONS: { value: number; label: string }[] = [
+  { value: 10, label: "10s" },
+  { value: 20, label: "20s" },
+  { value: 30, label: "30s" },
+  { value: 60, label: "1m" },
+  { value: 300, label: "5m" },
 ];
 
 function normalizeDomain(raw: string): string {
@@ -206,14 +162,8 @@ function normalizeDomain(raw: string): string {
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/^www\./, "")
-    .split("/")[0];
-}
-
-function deriveInitial(name: string, rawInitial: string): string {
-  const cleanInitial = rawInitial.trim().toUpperCase().slice(0, 2);
-  if (cleanInitial) return cleanInitial;
-  const cleanName = name.trim().toUpperCase();
-  return cleanName ? cleanName[0] : "U";
+    .split("/")[0]
+    .trim();
 }
 
 export default function Settings({
@@ -227,238 +177,176 @@ export default function Settings({
 }: SettingsProps) {
   const [draft, setDraft] = useState<SettingsData>(data);
   const [siteInput, setSiteInput] = useState("");
-  const [savedToast, setSavedToast] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
     setDraft(data);
   }, [data]);
 
-  const isDirty = JSON.stringify(draft) !== JSON.stringify(data);
+  const commit = (updater: (prev: SettingsData) => SettingsData) => {
+    setDraft((prev) => {
+      const next = updater(prev);
+      onSave?.(next);
+      return next;
+    });
+    setSavedNotice(true);
+  };
 
-  const handleAddSite = () => {
-    const clean = normalizeDomain(siteInput);
-    if (!clean || !clean.includes(".")) return;
-    if (draft.distractingSites.sites.includes(clean)) {
-      setSiteInput("");
-      return;
+  useEffect(() => {
+    if (!savedNotice) return;
+    const t = window.setTimeout(() => setSavedNotice(false), 1800);
+    return () => window.clearTimeout(t);
+  }, [savedNotice]);
+
+  const addSite = () => {
+    const domain = normalizeDomain(siteInput);
+    if (!domain) return;
+    if (!draft.distractingSites.sites.includes(domain)) {
+      commit((prev) => ({
+        ...prev,
+        distractingSites: {
+          ...prev.distractingSites,
+          sites: [...prev.distractingSites.sites, domain],
+        },
+      }));
     }
-    setDraft((prev) => ({
-      ...prev,
-      distractingSites: {
-        ...prev.distractingSites,
-        sites: [...prev.distractingSites.sites, clean],
-      },
-    }));
     setSiteInput("");
   };
 
-  const handleRemoveSite = (domain: string) => {
-    setDraft((prev) => ({
+  const removeSite = (site: string) => {
+    commit((prev) => ({
       ...prev,
       distractingSites: {
         ...prev.distractingSites,
-        sites: prev.distractingSites.sites.filter((s) => s !== domain),
+        sites: prev.distractingSites.sites.filter((s) => s !== site),
       },
     }));
-  };
-
-  const handleDiscard = () => {
-    setDraft(data);
-    setSiteInput("");
-  };
-
-  const handleSave = () => {
-    const finalized: SettingsData = {
-      ...draft,
-      user: {
-        name: draft.user.name.trim() || "User",
-        initial: deriveInitial(draft.user.name, draft.user.initial),
-      },
-    };
-    setDraft(finalized);
-    onSave?.(finalized);
-    setSavedToast(true);
-    window.setTimeout(() => setSavedToast(false), 1800);
-  };
-
-  const previewUser = {
-    name: draft.user.name.trim() || "User",
-    initial: deriveInitial(draft.user.name, draft.user.initial),
   };
 
   return (
     <AppShell
       title="Settings"
-      user={previewUser}
+      user={draft.user}
       activeNav={activeNav}
       menuOpen={menuOpen}
+      onDeviceNote={onDeviceNote}
       onMenuToggle={onMenuToggle}
       onNavigate={onNavigate}
-      onDeviceNote={onDeviceNote}
     >
-      <div className="mb-2 flex items-center justify-between gap-2 px-1">
-        <p className="text-[0.5938rem] text-muted">
-          Make AnchorPoint fit your rhythm.
-          {savedToast && (
-            <span className="ml-2 rounded-full border border-accent/40 bg-accent/15 px-2 py-0.5 text-[0.5312rem] text-accent">
-              Saved
-            </span>
-          )}
-        </p>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={!isDirty}
-            onClick={handleDiscard}
-            className="cursor-pointer rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[0.5625rem] font-semibold text-zinc-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            className="flex cursor-pointer items-center gap-1 rounded-full border border-accent/55 bg-accent/20 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/30"
-          >
-            <span>✓</span> Save changes
-          </button>
-        </div>
-      </div>
-
-      <main className="grid flex-1 grid-cols-1 gap-2.5 lg:grid-cols-2">
-        <div className="flex flex-col gap-2.5">
-          {/* Focus Timer */}
-          <GlassCard className="flex flex-col gap-2.5 p-3">
-            <SectionHeader
-              title="Focus timer"
-              subtitle="Default session and rest durations"
-            />
-
-            <div>
-              <label className="mb-1 block text-[0.5625rem] font-semibold text-zinc-300">
-                Focus length
-              </label>
-              <div className="grid grid-cols-4 gap-1.5">
-                {FOCUS_OPTIONS.map((m) => (
-                  <PillOption
-                    key={m}
-                    active={draft.focusLength === m}
-                    onClick={() => setDraft((p) => ({ ...p, focusLength: m }))}
-                  >
-                    {m} min
-                  </PillOption>
-                ))}
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 py-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* Card 1: Focus timer */}
+          <Card className="flex flex-col justify-between gap-5">
+            <div className="flex items-start gap-3">
+              <div className="grid size-9 shrink-0 place-items-center rounded-full border border-accent/25 bg-accent/12 text-sm text-accent">
+                ◔
               </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[0.5625rem] font-semibold text-zinc-300">
-                Break length
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {BREAK_OPTIONS.map((m) => (
-                  <PillOption
-                    key={m}
-                    active={draft.breakLength === m}
-                    onClick={() => setDraft((p) => ({ ...p, breakLength: m }))}
-                  >
-                    {m} min
-                  </PillOption>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-t border-white/8 pt-2">
               <div>
-                <b className="block text-[0.5938rem] font-semibold text-zinc-100">
-                  Suggest a rest after long sessions
-                </b>
-                <small className="text-[0.5312rem] text-muted">
-                  When you have been focused for a while.
-                </small>
+                <h2 className="text-[0.9375rem] font-semibold text-zinc-100">
+                  Focus timer
+                </h2>
+                <p className="text-[0.75rem] text-zinc-400">
+                  Default session and break lengths
+                </p>
               </div>
+            </div>
+
+            <div className="grid gap-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[0.8125rem] text-zinc-300">Focus</span>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {FOCUS_OPTIONS.map((mins) => (
+                    <PillButton
+                      key={mins}
+                      active={draft.focusLength === mins}
+                      onClick={() =>
+                        commit((prev) => ({ ...prev, focusLength: mins }))
+                      }
+                    >
+                      {mins}m
+                    </PillButton>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[0.8125rem] text-zinc-300">Break</span>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {BREAK_OPTIONS.map((mins) => (
+                    <PillButton
+                      key={mins}
+                      active={draft.breakLength === mins}
+                      onClick={() =>
+                        commit((prev) => ({ ...prev, breakLength: mins }))
+                      }
+                    >
+                      {mins}m
+                    </PillButton>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-white/6 pt-3.5">
+              <span className="text-[0.8125rem] font-medium text-zinc-200">
+                Suggest a rest after {draft.restAfterMinutes || 45} min
+              </span>
               <Toggle
-                label="Suggest a rest after long sessions"
                 checked={draft.suggestRestAfterLongSessions}
-                onChange={(v) =>
-                  setDraft((p) => ({ ...p, suggestRestAfterLongSessions: v }))
+                label="Suggest a rest after long sessions"
+                onChange={(checked) =>
+                  commit((prev) => ({
+                    ...prev,
+                    suggestRestAfterLongSessions: checked,
+                  }))
                 }
               />
             </div>
+          </Card>
 
-            {draft.suggestRestAfterLongSessions && (
-              <label className="flex items-center justify-between gap-2 text-[0.5938rem] text-zinc-200">
-                Suggest a rest after
-                <span className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={240}
-                    value={draft.restAfterMinutes || ""}
-                    onChange={(e) => {
-                      const v = Math.min(
-                        240,
-                        Math.max(0, Math.floor(Number(e.target.value))),
-                      );
-                      setDraft((p) => ({ ...p, restAfterMinutes: v }));
-                    }}
-                    onBlur={() =>
-                      setDraft((p) => ({
-                        ...p,
-                        restAfterMinutes: p.restAfterMinutes || 50,
-                      }))
-                    }
-                    className="w-16 rounded-full border border-white/10 bg-black/35 px-2.5 py-1 text-center text-[0.5938rem] font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent"
-                  />
-                  <small className="text-muted">min of focus</small>
-                </span>
-              </label>
-            )}
-          </GlassCard>
-
-          {/* Distracting Sites */}
-          <GlassCard className="flex flex-1 flex-col gap-2 p-3">
-            <SectionHeader
-              title="Distracting sites"
-              subtitle="Gentle friction before opening tempting tabs"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <b className="block text-[0.5938rem] font-semibold text-zinc-100">
-                  Pause for 5 seconds before opening
-                </b>
-                <small className="text-[0.5312rem] text-muted">
-                  A gentle question, never a hard block.
-                </small>
+          {/* Card 2: Distracting sites */}
+          <Card className="flex flex-col justify-between gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="grid size-9 shrink-0 place-items-center rounded-full border border-accent/25 bg-accent/12 text-sm text-accent">
+                  🛡
+                </div>
+                <div>
+                  <h2 className="text-[0.9375rem] font-semibold text-zinc-100">
+                    Distracting sites
+                  </h2>
+                  <p className="text-[0.75rem] text-zinc-400">
+                    Pause 5 seconds before opening
+                  </p>
+                </div>
               </div>
               <Toggle
-                label="Pause for 5 seconds before opening"
                 checked={draft.distractingSites.pauseBeforeOpening}
-                onChange={(v) =>
-                  setDraft((p) => ({
-                    ...p,
+                label="Pause before opening distracting sites"
+                onChange={(checked) =>
+                  commit((prev) => ({
+                    ...prev,
                     distractingSites: {
-                      ...p.distractingSites,
-                      pauseBeforeOpening: v,
+                      ...prev.distractingSites,
+                      pauseBeforeOpening: checked,
                     },
                   }))
                 }
               />
             </div>
 
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-2">
               {draft.distractingSites.sites.map((site) => (
                 <span
                   key={site}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] py-0.5 pl-2 pr-1 text-[0.5312rem] text-zinc-200"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[0.75rem] text-zinc-200"
                 >
                   {site}
                   <button
                     type="button"
-                    onClick={() => handleRemoveSite(site)}
+                    onClick={() => removeSite(site)}
                     aria-label={`Remove ${site}`}
-                    className={`${ROUND_BTN} size-3.5 text-[0.5rem] text-muted hover:text-zinc-100`}
+                    className="cursor-pointer text-zinc-400 transition-colors hover:text-zinc-100"
                   >
                     ×
                   </button>
@@ -466,181 +354,158 @@ export default function Settings({
               ))}
             </div>
 
-            <div className="mt-auto flex gap-1.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                addSite();
+              }}
+              className="flex items-center gap-2"
+            >
               <input
+                type="text"
                 value={siteInput}
                 onChange={(e) => setSiteInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAddSite()}
-                placeholder="Add a site, like reddit.com"
-                aria-label="Add a distracting site"
-                className="min-w-0 flex-1 rounded-full border border-white/10 bg-black/35 px-3 py-1 text-[0.5625rem] text-zinc-100 placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent"
+                placeholder="Add website (e.g. reddit.com)"
+                className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 text-[0.75rem] text-zinc-100 placeholder:text-zinc-500 focus:border-accent/50 focus:outline-none"
               />
               <button
-                type="button"
-                onClick={handleAddSite}
-                className="cursor-pointer rounded-full border border-accent/45 bg-accent/18 px-3 py-1 text-[0.5625rem] font-semibold text-accent hover:bg-accent/28"
+                type="submit"
+                className="cursor-pointer rounded-xl border border-white/10 bg-white/8 px-4 py-2 text-[0.75rem] font-semibold text-zinc-200 transition-colors hover:border-accent/40 hover:bg-accent/15 hover:text-accent"
               >
                 Add
               </button>
-            </div>
-          </GlassCard>
-        </div>
+            </form>
+          </Card>
 
-        <div className="flex flex-col gap-2.5">
-          {/* Attention Check */}
-          <GlassCard className="flex flex-1 flex-col gap-2 p-3">
-            <SectionHeader
-              title="Attention check"
-              subtitle="Optional on-device gaze & posture check"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <b className="block text-[0.5938rem] font-semibold text-zinc-100">
-                  Use my camera during sessions
-                </b>
-                <small className="text-[0.5312rem] text-muted">
-                  Notices head position and where you look.
-                </small>
+          {/* Card 3: Attention check */}
+          <Card className="flex flex-col justify-between gap-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="grid size-9 shrink-0 place-items-center rounded-full border border-accent/25 bg-accent/12 text-sm text-accent">
+                  📷
+                </div>
+                <div>
+                  <h2 className="text-[0.9375rem] font-semibold text-zinc-100">
+                    Attention check
+                  </h2>
+                  <p className="text-[0.75rem] text-zinc-400">
+                    Camera gaze detection on-device
+                  </p>
+                </div>
               </div>
               <Toggle
-                label="Use my camera during sessions"
                 checked={draft.attentionCheck.useCamera}
-                onChange={(v) =>
-                  setDraft((p) => ({
-                    ...p,
-                    attentionCheck: { ...p.attentionCheck, useCamera: v },
+                label="Use camera for attention check"
+                onChange={(checked) =>
+                  commit((prev) => ({
+                    ...prev,
+                    attentionCheck: {
+                      ...prev.attentionCheck,
+                      useCamera: checked,
+                    },
                   }))
                 }
               />
             </div>
 
-            <div className={draft.attentionCheck.useCamera ? "" : "opacity-50"}>
-              <label className="mb-1 block text-[0.5625rem] font-semibold text-zinc-300">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[0.8125rem] text-zinc-300">
                 Sensitivity
-              </label>
-              <div className="grid gap-1.5">
-                {SENSITIVITY_OPTIONS.map((opt) => {
-                  const selected = draft.attentionCheck.sensitivity === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      disabled={!draft.attentionCheck.useCamera}
-                      onClick={() =>
-                        setDraft((p) => ({
-                          ...p,
-                          attentionCheck: {
-                            ...p.attentionCheck,
-                            sensitivity: opt.key,
-                          },
-                        }))
-                      }
-                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[0.5625rem] disabled:cursor-not-allowed ${
-                        selected
-                          ? "border-accent/55 bg-accent/12 text-zinc-100"
-                          : "border-white/8 bg-white/[0.025] text-zinc-300 hover:bg-white/6"
-                      }`}
-                    >
-                      <Dot on={selected} />
-                      <span>
-                        <b className="font-semibold">{opt.title}</b>{" "}
-                        <small
-                          className={selected ? "text-accent" : "text-muted"}
-                        >
-                          {opt.desc}
-                        </small>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="mt-auto rounded-lg border border-white/8 bg-black/30 px-2.5 py-1.5 text-[0.5rem] leading-snug text-muted">
-              Video never leaves this device and is never saved. AnchorPoint
-              estimates where you are looking, not how you feel.
-            </div>
-          </GlassCard>
-
-          {/* Reminders */}
-          <GlassCard className="flex flex-col gap-2 p-3">
-            <SectionHeader
-              title="Reminders"
-              subtitle="How AnchorPoint nudges you back on track"
-            />
-
-            <div className="flex gap-1.5">
-              <CheckBoxRow
-                label="Soft chime"
-                checked={draft.reminders.softChime}
-                onChange={(v) =>
-                  setDraft((p) => ({
-                    ...p,
-                    reminders: { ...p.reminders, softChime: v },
-                  }))
-                }
-              />
-              <CheckBoxRow
-                label="Short text message"
-                checked={draft.reminders.shortTextMessage}
-                onChange={(v) =>
-                  setDraft((p) => ({
-                    ...p,
-                    reminders: { ...p.reminders, shortTextMessage: v },
-                  }))
-                }
-              />
-            </div>
-
-            <div>
-              <label className="mb-0.5 block text-[0.5625rem] font-semibold text-zinc-300">
-                Remind me after I&apos;ve been distracted for
-              </label>
-              <small className="mb-1 block text-[0.5312rem] text-muted">
-                Each stretch this long counts as one drift.
-              </small>
-              <div className="grid grid-cols-3 gap-1.5">
-                {REMIND_AFTER_OPTIONS_SEC.map((sec) => (
-                  <PillOption
-                    key={sec}
-                    active={draft.reminders.remindAfterSec === sec}
+              </span>
+              <div className="flex flex-wrap justify-end gap-1.5">
+                {SENSITIVITY_OPTIONS.map((opt) => (
+                  <PillButton
+                    key={opt.value}
+                    active={draft.attentionCheck.sensitivity === opt.value}
                     onClick={() =>
-                      setDraft((p) => ({
-                        ...p,
-                        reminders: { ...p.reminders, remindAfterSec: sec },
+                      commit((prev) => ({
+                        ...prev,
+                        attentionCheck: {
+                          ...prev.attentionCheck,
+                          sensitivity: opt.value,
+                        },
                       }))
                     }
                   >
-                    {formatRemindAfter(sec)}
-                  </PillOption>
+                    {opt.label}
+                  </PillButton>
                 ))}
               </div>
             </div>
+          </Card>
 
-            <div className="flex items-center justify-between gap-2 border-t border-white/8 pt-2">
-              <div>
-                <b className="block text-[0.5938rem] font-semibold text-zinc-100">
-                  Start gentle, get firmer only if I keep drifting
-                </b>
-                <small className="text-[0.5312rem] text-muted">
-                  Text first, then sound, then a bigger reminder.
-                </small>
+          {/* Card 4: Reminders */}
+          <Card className="flex flex-col justify-between gap-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="grid size-9 shrink-0 place-items-center rounded-full border border-amber-400/25 bg-amber-400/12 text-sm text-amber-300">
+                  🔔
+                </div>
+                <div>
+                  <h2 className="text-[0.9375rem] font-semibold text-zinc-100">
+                    Reminders
+                  </h2>
+                  <p className="text-[0.75rem] text-zinc-400">
+                    Escalate gently when distracted
+                  </p>
+                </div>
               </div>
               <Toggle
-                label="Start gentle, get firmer only if I keep drifting"
                 checked={draft.reminders.escalateIfDrifting}
-                onChange={(v) =>
-                  setDraft((p) => ({
-                    ...p,
-                    reminders: { ...p.reminders, escalateIfDrifting: v },
+                label="Escalate gently when distracted"
+                onChange={(checked) =>
+                  commit((prev) => ({
+                    ...prev,
+                    reminders: {
+                      ...prev.reminders,
+                      escalateIfDrifting: checked,
+                    },
                   }))
                 }
               />
             </div>
-          </GlassCard>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[0.8125rem] text-zinc-300">
+                Remind after
+              </span>
+              <div className="flex flex-wrap justify-end gap-1.5">
+                {REMIND_AFTER_OPTIONS.map((opt) => (
+                  <PillButton
+                    key={opt.value}
+                    active={draft.reminders.remindAfterSec === opt.value}
+                    onClick={() =>
+                      commit((prev) => ({
+                        ...prev,
+                        reminders: {
+                          ...prev.reminders,
+                          remindAfterSec: opt.value,
+                        },
+                      }))
+                    }
+                  >
+                    {opt.label}
+                  </PillButton>
+                ))}
+              </div>
+            </div>
+          </Card>
         </div>
-      </main>
+
+        {/* Auto-save status bar */}
+        <div className="flex items-center justify-between rounded-2xl border border-white/8 bg-[#121616]/85 px-5 py-3 text-[0.75rem] text-zinc-400">
+          <div className="flex items-center gap-2">
+            <Dot on />
+            <span>
+              Changes are <strong className="text-zinc-200">auto-saved</strong>{" "}
+              and applied immediately to your active timer &amp; AI analysis.
+            </span>
+          </div>
+          {savedNotice && (
+            <span className="font-medium text-accent">Saved</span>
+          )}
+        </div>
+      </div>
     </AppShell>
   );
 }

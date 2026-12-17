@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppShell,
   Dot,
@@ -180,23 +180,74 @@ export default function FocusTimer({
     [selectableTasks, selectedTaskId],
   );
 
-  const activeMinutes = useMemo(() => {
-    if (phase === "break") {
-      return mode === "task"
-        ? Math.max(1, activeTask?.breakMinutes ?? 5)
-        : Math.max(1, Math.min(120, Number(customBreakMinutes) || 5));
+  // Halaman ini selalu Free Timer. Kalau sesi task dari Home sedang berjalan atau terjeda,
+  // Free Timer dikunci: tidak ikut jalan, tidak ikut ter-set, dan tidak bisa di-play.
+  const isFree = mode === "free";
+  const blockedByTask = !isFree && Boolean(running || locked);
+  const viewPhase: SessionPhase = isFree ? phase : "focus";
+  const viewRunning = isFree && running;
+  const viewSeconds = isFree
+    ? remainingSeconds
+    : Math.max(1, Math.min(240, Number(customMinutes) || 25)) * 60;
+
+  // Timer menganggur tapi masih bermode "task" (mis. baru dari Home): saat tombol ditekan,
+  // pindah dulu ke mode free, baru jalankan aksinya. Jadi Free Timer tetap bisa dipakai
+  // walau tidak ada task sama sekali, dan tidak pernah memulai sesi task.
+  type TimerAction =
+    | "onToggleRunning"
+    | "onTakeBreak"
+    | "onReset"
+    | "onCompleteSession";
+  const latest = useRef({
+    onModeChange,
+    onToggleRunning,
+    onTakeBreak,
+    onReset,
+    onCompleteSession,
+  });
+  latest.current = {
+    onModeChange,
+    onToggleRunning,
+    onTakeBreak,
+    onReset,
+    onCompleteSession,
+  };
+  const pendingAction = useRef<TimerAction | null>(null);
+
+  const runAsFree = (action: TimerAction) => {
+    if (!isFree && !running && !locked) {
+      pendingAction.current = action;
+      latest.current.onModeChange("free");
+      window.setTimeout(() => {
+        pendingAction.current = null; // batalkan kalau mode tidak jadi berubah
+      }, 500);
+      return;
     }
-    return mode === "task"
-      ? Math.max(1, activeTask?.focusMinutes ?? 25)
-      : Math.max(1, Math.min(240, Number(customMinutes) || 25));
-  }, [phase, mode, activeTask, customMinutes, customBreakMinutes]);
+    latest.current[action]();
+  };
+
+  useEffect(() => {
+    if (mode === "free" && pendingAction.current) {
+      const action = pendingAction.current;
+      pendingAction.current = null;
+      latest.current[action]();
+    }
+  }, [mode]);
+
+  const activeMinutes = useMemo(
+    () =>
+      viewPhase === "break"
+        ? Math.max(1, Math.min(120, Number(customBreakMinutes) || 5))
+        : Math.max(1, Math.min(240, Number(customMinutes) || 25)),
+    [viewPhase, customMinutes, customBreakMinutes],
+  );
 
   const isControlsLocked = Boolean(running || locked);
-  const isTakeBreakDisabled = phase === "break";
+  const isTakeBreakDisabled = blockedByTask || viewPhase === "break";
 
   return (
     <AppShell
-      title="Focus Timer"
+      title="Free Timer"
       user={user}
       activeNav={activeNav}
       menuOpen={menuOpen}
@@ -210,48 +261,21 @@ export default function FocusTimer({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-[0.8125rem] font-semibold text-zinc-100">
-                Focus Timer Mode
+                Free Timer
               </h2>
               <p className="text-[0.5625rem] text-muted">
-                {phase === "break"
-                  ? "Break in progress — Take a Break is locked until the break ends or is reset."
-                  : isControlsLocked
-                    ? "Timer is running — settings are locked until reset."
-                    : mode === "free"
-                      ? "Free timer: set any duration. It doesn't affect Task Progress."
-                      : "Do task: complete tasks from To-Do List to update Task Progress."}
+                {blockedByTask
+                  ? "A task session is running on Home. Free Timer is unavailable until it finishes or is reset."
+                  : viewPhase === "break"
+                    ? "Break in progress — Take a Break is locked until the break ends or is reset."
+                    : isControlsLocked
+                      ? "Timer is running — settings are locked until reset."
+                      : "Free timer: set any duration. It doesn't affect Task Progress."}
               </p>
-            </div>
-
-            <div className="inline-flex rounded-full border border-white/10 bg-black/35 p-0.5">
-              <button
-                type="button"
-                disabled={isControlsLocked}
-                onClick={() => onModeChange("free")}
-                className={`cursor-pointer rounded-full px-3 py-1 text-[0.5938rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
-                  mode === "free"
-                    ? "bg-accent/22 text-accent"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Free Timer
-              </button>
-              <button
-                type="button"
-                disabled={isControlsLocked}
-                onClick={() => onModeChange("task")}
-                className={`cursor-pointer rounded-full px-3 py-1 text-[0.5938rem] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${SMOOTH_TRANSITION} ${
-                  mode === "task"
-                    ? "bg-accent/22 text-accent"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                Do Task
-              </button>
             </div>
           </div>
 
-          {mode === "free" ? (
+          {true ? (
             <div
               className={`grid gap-2 rounded-2xl border border-white/8 bg-black/30 p-3.5 ${SMOOTH_TRANSITION} ${
                 isControlsLocked ? "opacity-55" : ""
@@ -378,39 +402,39 @@ export default function FocusTimer({
 
           <div className="flex flex-col items-center justify-center rounded-2xl border border-white/8 bg-black/35 py-5">
             <div className="mb-3 flex items-center gap-1.5 text-[0.5938rem] text-muted">
-              <Dot on={running} />
+              <Dot on={viewRunning} />
               <span>
-                {phase === "break"
-                  ? `Break Session (${activeMinutes}m)`
-                  : mode === "free"
-                    ? "Free Focus Session"
-                    : activeTask
-                      ? `Task: ${activeTask.title}`
-                      : "No Task Selected"}
+                {blockedByTask
+                  ? "Task session is running on Home"
+                  : viewPhase === "break"
+                    ? `Break Session (${activeMinutes}m)`
+                    : isFree && (running || locked)
+                      ? "Free Focus Session"
+                      : "Free Timer · Ready"}
               </span>
             </div>
 
             <TimerRing
-              running={running}
-              time={fmtHMS(remainingSeconds)}
-              label={phase === "break" ? "Break" : "Focus session"}
+              running={viewRunning}
+              time={fmtHMS(viewSeconds)}
+              label={viewPhase === "break" ? "Break" : "Focus session"}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
             <button
               type="button"
-              disabled={mode === "task" && !activeTask && phase === "focus"}
-              onClick={onToggleRunning}
+              disabled={blockedByTask}
+              onClick={() => runAsFree("onToggleRunning")}
               className={`cursor-pointer rounded-full border border-accent/55 bg-accent/20 py-2 text-[0.625rem] font-semibold text-accent hover:bg-accent/30 disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
             >
-              {running ? "❚❚ Pause" : "▶ Start"}
+              {viewRunning ? "❚❚ Pause" : "▶ Start"}
             </button>
 
             <button
               type="button"
               disabled={isTakeBreakDisabled}
-              onClick={onTakeBreak}
+              onClick={() => runAsFree("onTakeBreak")}
               className={`cursor-pointer rounded-full border border-white/10 bg-white/6 py-2 text-[0.625rem] font-semibold text-zinc-200 hover:bg-white/12 disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
             >
               Take a Break
@@ -418,33 +442,46 @@ export default function FocusTimer({
 
             <button
               type="button"
-              onClick={onReset}
-              className={`cursor-pointer rounded-full border border-white/10 bg-white/6 py-2 text-[0.625rem] font-semibold text-zinc-200 hover:bg-white/12 ${SMOOTH_TRANSITION}`}
+              disabled={blockedByTask}
+              onClick={() => runAsFree("onReset")}
+              className={`cursor-pointer rounded-full border border-white/10 bg-white/6 py-2 text-[0.625rem] font-semibold text-zinc-200 hover:bg-white/12 disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
             >
               ↻ Reset
             </button>
 
             <button
               type="button"
-              disabled={mode === "task" && !activeTask && phase === "focus"}
-              onClick={onCompleteSession}
+              disabled={blockedByTask}
+              onClick={() => runAsFree("onCompleteSession")}
               className={`cursor-pointer rounded-full border border-white/12 bg-white/8 py-2 text-[0.625rem] font-semibold text-zinc-100 hover:border-accent/45 hover:bg-accent/15 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 ${SMOOTH_TRANSITION}`}
             >
-              {phase === "break"
-                ? "✓ End Break"
-                : mode === "task"
-                  ? "✓ Complete Task"
-                  : "✓ Finish"}
+              {viewPhase === "break" ? "✓ End Break" : "✓ Finish"}
             </button>
           </div>
 
-          {statusNote && (
+          {blockedByTask && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-[0.5625rem] text-amber-200">
+              <span>
+                A task session is running on Home. Finish or reset it there
+                before using the Free Timer.
+              </span>
+              <button
+                type="button"
+                onClick={() => onNavigate?.("home")}
+                className={`cursor-pointer rounded-full border border-amber-400/40 bg-amber-400/15 px-2.5 py-0.5 font-semibold text-amber-200 hover:bg-amber-400/25 ${SMOOTH_TRANSITION}`}
+              >
+                Go to Home →
+              </button>
+            </div>
+          )}
+
+          {statusNote && !blockedByTask && (
             <p className="rounded-xl border border-accent/30 bg-accent/10 px-3 py-2 text-[0.5625rem] text-accent">
               {statusNote}
             </p>
           )}
 
-          {aiMonitor && (
+          {aiMonitor && !blockedByTask && (
             <div className="grid gap-2.5 rounded-2xl border border-white/8 bg-black/30 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -594,7 +631,9 @@ export default function FocusTimer({
                 </small>
                 <strong className="mt-0.5 block text-[0.875rem] font-semibold text-zinc-100 tabular-nums">
                   {Math.floor(sessionSummary.sessionDurationMs / 60000)}m{" "}
-                  {Math.floor((sessionSummary.sessionDurationMs % 60000) / 1000)}
+                  {Math.floor(
+                    (sessionSummary.sessionDurationMs % 60000) / 1000,
+                  )}
                   s
                 </strong>
               </div>

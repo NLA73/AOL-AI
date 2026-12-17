@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AppShell, Dot, GlassCard, type NavKey } from "./Shell";
+import { AppShell, Dot, type NavKey } from "./Shell";
 export type { NavKey };
 
 export type InsightRange = "day" | "week" | "month";
@@ -97,340 +97,61 @@ export const INITIAL_INSIGHTS: InsightsData = {
   },
   summaryHighlight: "Your best window is 09:00 to 11:00.",
   summaryNote: "Focus tends to dip between 12:00 and 14:00.",
-  totalDrifts: 34,
-  driftWindowLabel: "34 drifts · 7d",
+  totalDrifts: 28,
+  driftWindowLabel: "This week",
   distractions: [
     {
-      id: "d1",
-      label: "Head down for a while",
-      count: 12,
+      id: "gaze",
+      label: "Zoning out / gaze drift",
+      count: 16,
       category: "gaze",
-      percent: 86,
     },
-    { id: "d2", label: "YouTube", count: 9, category: "site", percent: 68 },
-    { id: "d3", label: "Instagram", count: 6, category: "site", percent: 52 },
     {
-      id: "d4",
-      label: "Looking away from the screen",
-      count: 5,
+      id: "site",
+      label: "Distracting tabs",
+      count: 8,
+      category: "site",
+    },
+    {
+      id: "posture",
+      label: "Away from desk",
+      count: 4,
       category: "posture",
-      percent: 44,
-    },
-    {
-      id: "d5",
-      label: "Eyes closing",
-      count: 2,
-      category: "fatigue",
-      percent: 26,
     },
   ],
-  distractionFootnote:
-    'Looking down can also mean taking notes. Tap "I was studying" on a nudge to refine these counts.',
-  badgeText: "Based on your sessions",
-  suggestions: [
-    {
-      id: "s1",
-      title: "Do your hardest task at 09:00",
-      description:
-        "Your focus peaks between 09:00 and 11:00 — schedule deep writing or problem-solving here.",
-      highlighted: true,
-    },
-    {
-      id: "s2",
-      title: "Try 30-minute focus blocks",
-      description:
-        "Your attention tends to drift around 35 minutes. Shorter blocks keep momentum steady.",
-    },
-    {
-      id: "s3",
-      title: "Keep 12:00–14:00 for light work",
-      description:
-        "Review notes, reply to messages, or organize tasks during your midday energy dip.",
-    },
-  ],
-  computeSourceLabel: "On-device",
-  computeFooterText: "All patterns are computed locally on your device.",
-};
-
-/** Keadaan awal tanpa data sama sekali: semua kosong, tidak ada angka contoh. */
-export const EMPTY_INSIGHTS: InsightsData = {
-  range: "week",
-  seriesByRange: { day: [], week: [], month: [] },
-  totalDrifts: 0,
-  driftWindowLabel: "0 drifts · 7d",
-  distractions: [],
   suggestions: [],
-  computeSourceLabel: "On-device",
-  computeFooterText: "All patterns are computed locally on your device.",
 };
 
-export function applyAiAnalysisToInsights(
-  current: InsightsData,
-  payload: {
-    range?: InsightRange;
-    series?: FocusHourPoint[];
-    distractions?: DistractionItem[];
-    suggestions?: AiSuggestionItem[];
-    driftWindowLabel?: string;
-    badgeText?: string;
-  },
-): InsightsData {
-  const targetRange = payload.range ?? current.range;
-  const nextSeriesByRange = payload.series
-    ? { ...current.seriesByRange, [targetRange]: payload.series }
-    : current.seriesByRange;
-
-  const activeSeries = nextSeriesByRange[targetRange] ?? [];
-  const peakPoint = activeSeries.reduce<FocusHourPoint | null>(
-    (best, pt) => (!best || pt.minutes > best.minutes ? pt : best),
-    null,
-  );
-
-  const nextDistractions = payload.distractions ?? current.distractions;
-  const computedTotalDrifts = nextDistractions.reduce(
-    (acc, item) => acc + item.count,
-    0,
-  );
-
-  return {
-    ...current,
-    range: targetRange,
-    seriesByRange: nextSeriesByRange,
-    peakBadgeText: peakPoint
-      ? `${Math.round(peakPoint.minutes)}m peak · ${peakPoint.hour}`
-      : current.peakBadgeText,
-    totalDrifts: computedTotalDrifts,
-    driftWindowLabel:
-      payload.driftWindowLabel ??
-      `${computedTotalDrifts} drifts · ${targetRange === "day" ? "24h" : targetRange === "week" ? "7d" : "30d"}`,
-    distractions: nextDistractions,
-    suggestions: payload.suggestions ?? current.suggestions,
-    badgeText: payload.badgeText ?? current.badgeText,
-  };
-}
-
-function straightLinePath(pts: [number, number][]) {
-  if (!pts.length) return "";
-  return pts
-    .map(([x, y], idx) => `${idx === 0 ? "M" : "L"}${x},${y}`)
-    .join(" ");
-}
-
-function DistractionIcon({ category }: { category: DistractionCategory }) {
-  const base =
-    category === "gaze" || category === "site"
-      ? "border-amber-400/25 bg-amber-400/12 text-amber-300"
-      : category === "posture"
-        ? "border-accent/25 bg-accent/12 text-accent"
-        : "border-white/12 bg-white/6 text-zinc-300";
-
-  return (
-    <span
-      className={`grid size-4 shrink-0 place-items-center rounded-full border ${base}`}
-    >
-      <i className="size-1.5 rounded-full bg-current" />
-    </span>
-  );
-}
-
-function FocusCurveChart({ series }: { series: FocusHourPoint[] }) {
-  const W = 720;
-  const H = 104;
-  const PAD_X = 22;
-  const PAD_TOP = 16;
-  const PAD_BOTTOM = 8;
-
-  const { maxY, ticks, pts, peakIdx, linePath, areaPath } = useMemo(() => {
-    if (!series.length) {
-      return {
-        maxY: 50,
-        ticks: [0, 10, 20, 30, 40, 50],
-        pts: [] as [number, number][],
-        peakIdx: 0,
-        linePath: "",
-        areaPath: "",
-      };
-    }
-
-    const rawMax = Math.max(...series.map((s) => s.minutes), 10);
-    const niceMax = Math.max(50, Math.ceil(rawMax / 10) * 10);
-    const step = niceMax / 5;
-    const ticks = [0, step, step * 2, step * 3, step * 4, niceMax];
-
-    const plotW = W - PAD_X * 2;
-    const plotH = H - PAD_TOP - PAD_BOTTOM;
-
-    const coords: [number, number][] = series.map((pt, idx) => {
-      const x =
-        series.length > 1 ? PAD_X + (idx * plotW) / (series.length - 1) : W / 2;
-      const ratio = Math.max(0, Math.min(1, pt.minutes / niceMax));
-      const y = PAD_TOP + plotH - ratio * plotH;
-      return [x, y];
-    });
-
-    const pIdx = series.reduce(
-      (best, item, i) => (item.minutes > series[best].minutes ? i : best),
-      0,
-    );
-
-    const straight = straightLinePath(coords);
-    const baselineY = PAD_TOP + plotH;
-    const area =
-      coords.length > 1
-        ? `${straight} L${coords[coords.length - 1][0]},${baselineY} L${coords[0][0]},${baselineY} Z`
-        : "";
-
-    return {
-      maxY: niceMax,
-      ticks,
-      pts: coords,
-      peakIdx: pIdx,
-      linePath: straight,
-      areaPath: area,
-    };
-  }, [series]);
-
-  if (!series.length) {
-    return (
-      <div className="my-1 rounded-xl border border-white/8 bg-black/25 py-4 text-center text-[0.5625rem] text-muted">
-        No focus analysis data for this range yet.
-      </div>
-    );
-  }
-
-  const peakItem = series[peakIdx];
-  const [peakX, peakY] = pts[peakIdx];
-
-  return (
-    <div className="flex flex-col">
-      <div className="grid grid-cols-[1.75rem_1fr] items-stretch gap-1.5">
-        <div className="flex flex-col justify-between py-0.5 text-right text-[0.4688rem] leading-none text-muted">
-          {[...ticks].reverse().map((val) => (
-            <span key={val}>{Math.round(val)}m</span>
-          ))}
-        </div>
-
-        <div className="relative h-20 w-full">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            preserveAspectRatio="none"
-            className="size-full overflow-visible"
-            role="img"
-            aria-label="Average focused minutes per hour"
-          >
-            <defs>
-              <linearGradient id="insightsAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.26" />
-                <stop offset="70%" stopColor="#2dd4bf" stopOpacity="0.07" />
-                <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0.0" />
-              </linearGradient>
-            </defs>
-
-            {ticks.map((val, i) => {
-              const y =
-                PAD_TOP +
-                (H - PAD_TOP - PAD_BOTTOM) * (1 - val / Math.max(maxY, 1));
-              return (
-                <line
-                  key={`h-${i}`}
-                  x1={0}
-                  x2={W}
-                  y1={y}
-                  y2={y}
-                  stroke="rgba(255,255,255,0.06)"
-                  strokeWidth="1"
-                  vectorEffect="non-scaling-stroke"
-                />
-              );
-            })}
-
-            {pts.map(([x], i) => (
-              <line
-                key={`v-${i}`}
-                x1={x}
-                x2={x}
-                y1={PAD_TOP - 4}
-                y2={H - PAD_BOTTOM}
-                stroke={
-                  i === peakIdx
-                    ? "rgba(45,212,191,0.25)"
-                    : "rgba(255,255,255,0.045)"
-                }
-                strokeWidth="1"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-
-            {areaPath && <path d={areaPath} fill="url(#insightsAreaGrad)" />}
-
-            {linePath && (
-              <path
-                d={linePath}
-                fill="none"
-                stroke="#2dd4bf"
-                strokeWidth="1.75"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-          </svg>
-
-          {pts.map(([x, y], i) => {
-            const isPeak = i === peakIdx;
-            return (
-              <div
-                key={series[i].hour}
-                title={`${series[i].hour}: ${series[i].minutes}m`}
-                style={{
-                  left: `${(x / W) * 100}%`,
-                  top: `${(y / H) * 100}%`,
-                }}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full ${
-                  isPeak
-                    ? "size-2 border-2 border-accent bg-zinc-950 shadow-[0_0_8px_rgba(45,212,191,.8)]"
-                    : "size-1.5 bg-accent/90"
-                }`}
-              />
-            );
-          })}
-
-          {pts[peakIdx] && (
-            <span
-              style={{
-                left: `${Math.min(Math.max((peakX / W) * 100, 8), 92)}%`,
-                top: `calc(${(peakY / H) * 100}% - 0.85rem)`,
-              }}
-              className="pointer-events-none absolute -translate-x-1/2 whitespace-nowrap text-[0.4688rem] font-semibold text-accent"
-            >
-              {peakItem.minutes}m
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="mt-0.5 grid grid-cols-[1.75rem_1fr] gap-1.5">
-        <span />
-        <div className="flex justify-between px-1 text-[0.4688rem] text-muted">
-          {series.map((pt, i) => (
-            <span
-              key={pt.hour}
-              className={i === peakIdx ? "font-semibold text-accent" : ""}
-            >
-              {pt.hour}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const RANGE_TABS: { key: InsightRange; label: string }[] = [
+const RANGES: { key: InsightRange; label: string }[] = [
   { key: "day", label: "Day" },
   { key: "week", label: "Week" },
   { key: "month", label: "Month" },
 ];
+
+function categoryIcon(category: DistractionCategory) {
+  switch (category) {
+    case "gaze":
+      return "👁";
+    case "site":
+      return "❐";
+    case "posture":
+      return "🏃";
+    case "fatigue":
+      return "⚡";
+  }
+}
+
+function categoryBarColor(category: DistractionCategory) {
+  switch (category) {
+    case "gaze":
+      return "bg-amber-400";
+    case "site":
+      return "bg-amber-400/80";
+    case "posture":
+    case "fatigue":
+      return "bg-accent";
+  }
+}
 
 export default function Insights({
   user,
@@ -442,28 +163,101 @@ export default function Insights({
   onNavigate,
   onRangeChange,
 }: InsightsProps) {
-  const [selectedRange, setSelectedRange] = useState<InsightRange>(data.range);
+  const [range, setRange] = useState<InsightRange>(data.range);
 
   useEffect(() => {
-    setSelectedRange(data.range);
+    setRange(data.range);
   }, [data.range]);
 
-  const handleSelectRange = (nextRange: InsightRange) => {
-    setSelectedRange(nextRange);
-    onRangeChange?.(nextRange);
+  const handleRange = (next: InsightRange) => {
+    setRange(next);
+    onRangeChange?.(next);
   };
 
-  const activeSeries = data.seriesByRange[selectedRange] ?? [];
-  const maxDriftCount = Math.max(...data.distractions.map((d) => d.count), 1);
+  const series = useMemo(
+    () => data.seriesByRange[range] ?? [],
+    [data.seriesByRange, range],
+  );
 
-  const computedPeak = useMemo(() => {
-    if (data.peakBadgeText) return data.peakBadgeText;
-    if (!activeSeries.length) return undefined;
-    const peak = activeSeries.reduce((best, cur) =>
-      cur.minutes > best.minutes ? cur : best,
+  const peakPoint = useMemo(() => {
+    if (series.length === 0) return { hour: "10:00", minutes: 0, index: 0 };
+    let bestIdx = 0;
+    for (let i = 1; i < series.length; i++) {
+      if (series[i].minutes > series[bestIdx].minutes) bestIdx = i;
+    }
+    return { ...series[bestIdx], index: bestIdx };
+  }, [series]);
+
+  const chart = useMemo(() => {
+    const W = 520;
+    const H = 210;
+    const padL = 36;
+    const padR = 16;
+    const padT = 28;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    // Skala mengikuti data asli (kelipatan 10m, minimal 10m) agar sesi pendek terlihat.
+    const maxVal = Math.max(
+      10,
+      Math.ceil(Math.max(...series.map((p) => p.minutes), 0) / 10) * 10,
     );
-    return `${Math.round(peak.minutes)}m peak · ${peak.hour}`;
-  }, [activeSeries, data.peakBadgeText]);
+
+    const pts = series.map((p, idx) => {
+      const x =
+        series.length <= 1
+          ? padL + plotW / 2
+          : padL + (idx / (series.length - 1)) * plotW;
+      const y = padT + plotH - (p.minutes / maxVal) * plotH;
+      return { x, y, ...p };
+    });
+
+    const linePath = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(" ");
+
+    const areaPath =
+      pts.length > 0
+        ? `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
+        : "";
+
+    const peak = pts[peakPoint.index] ?? pts[0];
+    const yTicks = Array.from(
+      new Set([0, 1, 2, 3].map((i) => Math.round((maxVal / 3) * i))),
+    );
+
+    return { W, H, padL, padR, padT, padB, plotH, maxVal, pts, linePath, areaPath, peak, yTicks };
+  }, [series, peakPoint.index]);
+
+  // Jendela terbaik = 2 titik berurutan dengan total menit fokus tertinggi (dari data asli).
+  const bestWindow = useMemo(() => {
+    const live = series.filter((p) => p.minutes > 0);
+    if (live.length === 0) return null;
+    const toMin = (h: string) => Number(h.split(":")[0]) * 60 + Number(h.split(":")[1] ?? 0);
+    const fmt = (m: number) =>
+      `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    if (series.length < 2) return `${series[0].hour} – ${fmt(toMin(series[0].hour) + 60)}`;
+    let best = 0;
+    let bestSum = -1;
+    for (let i = 0; i < series.length - 1; i++) {
+      const sum = series[i].minutes + series[i + 1].minutes;
+      if (sum > bestSum) {
+        bestSum = sum;
+        best = i;
+      }
+    }
+    return `${series[best].hour} – ${fmt(toMin(series[best + 1].hour) + 60)}`;
+  }, [series]);
+
+  const maxDistraction = Math.max(
+    1,
+    ...data.distractions.map((d) => d.count),
+  );
+  const topTrigger = useMemo(() => {
+    if (data.distractions.length === 0) return "None";
+    const sorted = [...data.distractions].sort((a, b) => b.count - a.count);
+    return sorted[0].count > 0 ? sorted[0].label : "None";
+  }, [data.distractions]);
 
   return (
     <AppShell
@@ -471,224 +265,252 @@ export default function Insights({
       user={user}
       activeNav={activeNav}
       menuOpen={menuOpen}
+      onDeviceNote={onDeviceNote}
       onMenuToggle={onMenuToggle}
       onNavigate={onNavigate}
-      onDeviceNote={onDeviceNote}
     >
-      <main className="flex flex-1 flex-col gap-2">
-        {/* Top Card: Focus Curve */}
-        <GlassCard className="flex flex-col gap-1.5 px-3 py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div>
-                <h2 className="text-[0.6875rem] font-semibold leading-tight text-zinc-100">
-                  When you focus best
-                </h2>
-                <p className="text-[0.5rem] text-muted">
-                  Average focused minutes in each hour of the day.
-                </p>
+      <div className="mx-auto grid w-full max-w-5xl flex-1 grid-cols-1 gap-4 py-2 lg:grid-cols-[1.35fr_1fr]">
+        {/* Left Card: Focus Pattern */}
+        <section className="flex flex-col justify-between rounded-2xl border border-white/8 bg-[#121616]/90 p-5 shadow-[0_14px_34px_rgba(0,0,0,0.4)] backdrop-blur-xl">
+          <div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[0.6875rem] font-semibold tracking-wider text-accent uppercase">
+                <Dot on />
+                <span>FOCUS PATTERN</span>
               </div>
-              {computedPeak && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/35 bg-accent/12 px-2 py-0.5 text-[0.5rem] font-medium text-accent">
-                  <Dot />
-                  {computedPeak}
-                </span>
-              )}
-            </div>
 
-            <div
-              role="group"
-              aria-label="Time range"
-              className="inline-flex items-center rounded-full border border-white/10 bg-black/35 p-0.5"
-            >
-              {RANGE_TABS.map((tab) => {
-                const active = selectedRange === tab.key;
-                return (
+              <div className="inline-flex rounded-full border border-white/8 bg-black/35 p-0.5">
+                {RANGES.map((r) => (
                   <button
-                    key={tab.key}
+                    key={r.key}
                     type="button"
-                    onClick={() => handleSelectRange(tab.key)}
-                    className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[0.5rem] font-semibold transition-colors ${
-                      active
-                        ? "bg-accent/22 text-accent"
+                    onClick={() => handleRange(r.key)}
+                    className={`cursor-pointer rounded-full px-3 py-1 text-[0.6875rem] font-medium transition-colors ${
+                      range === r.key
+                        ? "bg-accent/20 text-accent"
                         : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
-                    {tab.label}
+                    {r.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
+
+            <h2 className="mt-2 text-lg font-bold text-zinc-100">
+              When you focus best
+            </h2>
+            <p className="mt-0.5 text-[0.75rem] text-zinc-400">
+              {series.length === 0 ? (
+                "No focus data for this range yet. Finish a focus session to see your pattern."
+              ) : (
+                <>
+                  Your longest sessions happen around{" "}
+                  <span className="font-semibold text-accent">
+                    {peakPoint.hour}
+                  </span>{" "}
+                  ({Math.round(peakPoint.minutes)}m avg)
+                </>
+              )}
+            </p>
           </div>
 
-          <FocusCurveChart series={activeSeries} />
+          <div className="my-4 w-full overflow-hidden">
+            <svg
+              viewBox={`0 0 ${chart.W} ${chart.H}`}
+              className="h-auto w-full select-none"
+              role="img"
+              aria-label="Focus pattern line chart"
+            >
+              <defs>
+                <linearGradient id="insightAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#2dd4bf" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#2dd4bf" stopOpacity="0.0" />
+                </linearGradient>
+              </defs>
 
-          {(data.summaryHighlight || data.summaryNote) && (
-            <p className="border-t border-white/6 pt-1 text-[0.5312rem] text-zinc-300">
-              {data.summaryHighlight && (
-                <strong className="font-semibold text-accent">
-                  {data.summaryHighlight}{" "}
-                </strong>
+              {chart.yTicks.map((tick) => {
+                const y =
+                  chart.padT +
+                  chart.plotH -
+                  (tick / chart.maxVal) * chart.plotH;
+                return (
+                  <g key={tick}>
+                    <line
+                      x1={chart.padL}
+                      y1={y}
+                      x2={chart.W - chart.padR}
+                      y2={y}
+                      stroke="rgba(255,255,255,0.06)"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={chart.padL - 8}
+                      y={y + 3}
+                      textAnchor="end"
+                      fill="#71717a"
+                      fontSize="10"
+                    >
+                      {tick}m
+                    </text>
+                  </g>
+                );
+              })}
+
+              {chart.areaPath && (
+                <path d={chart.areaPath} fill="url(#insightAreaGrad)" />
               )}
-              {data.summaryNote}
-            </p>
-          )}
-        </GlassCard>
+              {chart.linePath && (
+                <path
+                  d={chart.linePath}
+                  fill="none"
+                  stroke="#2dd4bf"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
 
-        {/* Bottom 2-Column Grid */}
-        <div className="grid flex-1 grid-cols-1 gap-2 lg:grid-cols-2">
-          {/* Left: What pulls you away */}
-          <GlassCard className="flex flex-col gap-1.5 px-3 py-2.5">
+              {chart.peak && (
+                <g>
+                  <line
+                    x1={chart.peak.x}
+                    y1={chart.peak.y}
+                    x2={chart.peak.x}
+                    y2={chart.padT + chart.plotH}
+                    stroke="rgba(45,212,191,0.35)"
+                    strokeDasharray="3 3"
+                  />
+                  <circle
+                    cx={chart.peak.x}
+                    cy={chart.peak.y}
+                    r="4.5"
+                    fill="#0d1413"
+                    stroke="#2dd4bf"
+                    strokeWidth="2.5"
+                  />
+                  <rect
+                    x={chart.peak.x - 18}
+                    y={chart.peak.y - 24}
+                    width="36"
+                    height="17"
+                    rx="8.5"
+                    fill="#13332f"
+                    stroke="rgba(45,212,191,0.45)"
+                  />
+                  <text
+                    x={chart.peak.x}
+                    y={chart.peak.y - 12.5}
+                    textAnchor="middle"
+                    fill="#2dd4bf"
+                    fontSize="10"
+                    fontWeight="600"
+                  >
+                    {Math.round(chart.peak.minutes)}m
+                  </text>
+                </g>
+              )}
+
+              {chart.pts.map((p, i) => {
+                if (i % 2 !== 0 && i !== chart.pts.length - 1) return null;
+                return (
+                  <text
+                    key={p.hour}
+                    x={p.x}
+                    y={chart.H - 6}
+                    textAnchor="middle"
+                    fill="#71717a"
+                    fontSize="10"
+                  >
+                    {p.hour}
+                  </text>
+                );
+              })}
+            </svg>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-white/6 bg-black/30 px-4 py-2.5 text-[0.75rem]">
+            <span className="text-zinc-400">Best time for deep work</span>
+            <span className="font-semibold text-zinc-100">
+              {bestWindow ?? "No data yet"}
+            </span>
+          </div>
+        </section>
+
+        {/* Right Card: Distractions */}
+        <section className="flex flex-col justify-between rounded-2xl border border-white/8 bg-[#121616]/90 p-5 shadow-[0_14px_34px_rgba(0,0,0,0.4)] backdrop-blur-xl">
+          <div>
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[0.6562rem] font-semibold leading-tight text-zinc-100">
-                  What pulls you away
-                </h2>
-                <p className="text-[0.5rem] text-muted">
-                  Times your attention drifted this week.
-                </p>
+              <div className="flex items-center gap-2 text-[0.6875rem] font-semibold tracking-wider text-amber-400 uppercase">
+                <span className="inline-block size-1.5 rounded-full bg-amber-400" />
+                <span>DISTRACTIONS</span>
               </div>
-              <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[0.5rem] text-zinc-300">
-                {data.driftWindowLabel}
+              <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[0.6875rem] font-semibold text-zinc-200">
+                {data.totalDrifts} drifts
               </span>
             </div>
 
-            <div className="grid gap-1">
-              {data.distractions.length === 0 && (
-                <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
-                  <p className="text-[0.5625rem] font-semibold text-zinc-200">
-                    No distractions recorded yet
-                  </p>
-                  <p className="mt-0.5 text-[0.5rem] text-muted">
-                    After a few focus sessions, what pulls your attention will
-                    show up here.
-                  </p>
-                </div>
-              )}
-              {data.distractions.map((item) => {
-                const widthPct =
-                  item.percent ??
-                  Math.max(12, Math.round((item.count / maxDriftCount) * 100));
-                const isAmberBar =
-                  item.category === "gaze" || item.category === "site";
+            <h2 className="mt-2 text-lg font-bold text-zinc-100">
+              What pulls you away
+            </h2>
+            <p className="mt-0.5 text-[0.75rem] text-zinc-400">
+              Simple breakdown of what broke your focus
+            </p>
 
+            <div className="mt-5 grid gap-3">
+              {data.distractions.map((item) => {
+                const pct =
+                  item.percent ??
+                  Math.round((item.count / maxDistraction) * 100);
                 return (
                   <div
                     key={item.id}
-                    className="rounded-lg border border-white/8 bg-black/25 px-2 py-1"
+                    className="rounded-xl border border-white/6 bg-black/25 p-3.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <DistractionIcon category={item.category} />
-                        <span className="truncate text-[0.5625rem] font-medium text-zinc-100">
+                      <div className="flex items-center gap-2.5">
+                        <span className="grid size-7 place-items-center rounded-lg bg-white/5 text-xs">
+                          {categoryIcon(item.category)}
+                        </span>
+                        <span className="text-[0.8125rem] font-medium text-zinc-200">
                           {item.label}
                         </span>
                       </div>
-                      <span className="shrink-0 text-[0.5625rem] font-semibold tabular-nums text-zinc-200">
+                      <span className="text-[0.875rem] font-bold text-zinc-100">
                         {item.count}
                       </span>
                     </div>
-
-                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/8">
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/8">
                       <div
-                        style={{
-                          width: `${Math.min(100, Math.max(4, widthPct))}%`,
-                        }}
-                        className={`h-full rounded-full ${
-                          isAmberBar ? "bg-amber-400/85" : "bg-accent/85"
-                        }`}
+                        className={`h-full rounded-full transition-all duration-300 ${categoryBarColor(
+                          item.category,
+                        )}`}
+                        style={{ width: `${Math.max(6, Math.min(100, pct))}%` }}
                       />
                     </div>
                   </div>
                 );
               })}
             </div>
+          </div>
 
-            {data.distractionFootnote && data.distractions.length > 0 && (
-              <div className="mt-auto rounded-lg border border-white/8 bg-black/30 px-2 py-1 text-[0.4688rem] leading-tight text-muted">
-                {data.distractionFootnote}
-              </div>
-            )}
-          </GlassCard>
-
-          {/* Right: Suggestions */}
-          <GlassCard className="flex flex-col gap-1.5 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[0.6562rem] font-semibold leading-tight text-zinc-100">
-                  Suggestions
-                </h2>
-                <p className="text-[0.5rem] text-muted">
-                  Small adjustments tailored to your focus curve.
-                </p>
-              </div>
-              {data.badgeText && data.suggestions.length > 0 && (
-                <span className="shrink-0 rounded-full border border-accent/35 bg-accent/12 px-2 py-0.5 text-[0.5rem] font-medium text-accent">
-                  {data.badgeText}
-                </span>
-              )}
-            </div>
-
-            <div className="grid gap-1.5">
-              {data.suggestions.length === 0 && (
-                <div className="grid place-items-center rounded-lg border border-dashed border-white/10 bg-black/20 px-3 py-6 text-center">
-                  <p className="text-[0.5625rem] font-semibold text-zinc-200">
-                    Not enough data for suggestions yet
-                  </p>
-                  <p className="mt-0.5 text-[0.5rem] text-muted">
-                    Finish a few focus sessions and suggestions will show up
-                    here.
-                  </p>
-                </div>
-              )}
-              {data.suggestions.map((sug, idx) => {
-                const activeCard = Boolean(sug.highlighted || idx === 0);
-                return (
-                  <article
-                    key={sug.id}
-                    className={`rounded-lg border px-2.5 py-1.5 ${
-                      activeCard
-                        ? "border-accent/40 bg-accent/[0.06]"
-                        : "border-white/8 bg-black/25"
-                    }`}
-                  >
-                    <div className="flex items-start gap-2">
-                      <span
-                        className={`mt-0.5 grid size-3.5 shrink-0 place-items-center rounded-full text-[0.4688rem] font-semibold ${
-                          activeCard
-                            ? "border border-accent/50 bg-accent/18 text-accent"
-                            : "border border-white/12 bg-white/6 text-zinc-300"
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <h3 className="text-[0.5625rem] font-semibold leading-tight text-zinc-100">
-                          {sug.title}
-                        </h3>
-                        <p className="mt-0.5 text-[0.5rem] leading-snug text-muted">
-                          {sug.description}
-                        </p>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            {(data.computeFooterText || data.computeSourceLabel) && (
-              <div className="mt-auto flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-black/30 px-2 py-1 text-[0.5rem]">
-                <span className="text-muted">{data.computeFooterText}</span>
-                {data.computeSourceLabel && (
-                  <span className="shrink-0 font-semibold text-accent">
-                    {data.computeSourceLabel}
-                  </span>
-                )}
-              </div>
-            )}
-          </GlassCard>
-        </div>
-      </main>
+          <div className="mt-5 flex items-center justify-between border-t border-white/6 pt-3.5 text-[0.75rem]">
+            <span className="text-zinc-400">
+              Most common trigger:{" "}
+              <strong className="font-medium text-zinc-200">
+                {topTrigger.split("/")[0].trim()}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate?.("settings")}
+              className="cursor-pointer font-semibold text-accent transition-colors hover:text-accent/80"
+            >
+              Adjust sensitivity →
+            </button>
+          </div>
+        </section>
+      </div>
     </AppShell>
   );
 }

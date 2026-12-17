@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import AuthModal from "./AuthModal";
+import LoginPage from "./LoginPage";
 import {
   buildFocusChartFromSamples,
   buildInsightsFromSamples,
@@ -16,8 +17,11 @@ import {
   AttentionNotification,
   showNotification,
 } from "./ai/AttentionNotification";
-import type { SessionSummary } from "./ai/attentionTypes";
-import { useAttentionMonitor } from "./ai/useAttentionMonitor";
+import type { DistractionReason, SessionSummary } from "./ai/attentionTypes";
+import {
+  DISTRACTION_REASON_LABELS,
+  useAttentionMonitor,
+} from "./ai/useAttentionMonitor";
 import { queryActiveTabContext } from "./ai/tabClassifier";
 import { LocalAttentionAnalyzer } from "./ai/visionAndScreenAnalyzer";
 import {
@@ -72,7 +76,14 @@ import Settings, {
   DEFAULT_SETTINGS as DEFAULT_SETTINGS_DATA,
   type SettingsData,
 } from "./Settings";
-import { AuthBarProvider, type AuthBarContextValue, type NavKey } from "./Shell";
+import {
+  AuthBarProvider,
+  GlassModal,
+  ROUND_BTN,
+  SMOOTH_TRANSITION,
+  type AuthBarContextValue,
+  type NavKey,
+} from "./Shell";
 import TodoList, {
   INITIAL_TODO_TASKS,
   computeEndTime,
@@ -375,7 +386,7 @@ function readInitialTimerSnapshot(
       timerMode: parsed.timerMode === "free" ? "free" : "task",
       timerPhase: parsed.timerPhase === "break" ? "break" : "focus",
       selectedTaskId:
-        typeof parsed.selectedTaskId === "string" && parsed.selectedTaskId
+        typeof parsed.selectedTaskId === "string"
           ? parsed.selectedTaskId
           : base.selectedTaskId,
       customMinutes: Math.max(1, Number(parsed.customMinutes) || 25),
@@ -553,6 +564,9 @@ function MainApp() {
     readStoredSession,
   );
   const [profile, setProfile] = useState<ProfileResponse | null>(null);
+  const [authReady, setAuthReady] = useState(() =>
+    Boolean(readStoredSession()),
+  );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [remoteInsights, setRemoteInsights] = useState<InsightsData | null>(
@@ -592,7 +606,7 @@ function MainApp() {
     headPoseThreshold:
       sensitivity === "relaxed" ? 30 : sensitivity === "sensitive" ? 20 : 25,
     eyeAspectRatioThreshold: 0.2,
-    notificationCooldownMs: 10000,
+    notificationCooldownMs: Math.max(10000, driftAfterSec * 1000),
     maxBlinkDurationMs: 1000,
     enableAudio: settingsData.reminders.softChime,
     enableNotifications: settingsData.reminders.shortTextMessage,
@@ -611,11 +625,15 @@ function MainApp() {
   // Hydrate and subscribe to auth session changes across tabs/extension views
   useEffect(() => {
     let active = true;
-    void loadStoredSessionAsync().then((loaded) => {
-      if (active && loaded) {
-        setAuthSession(loaded);
-      }
-    });
+    void loadStoredSessionAsync()
+      .then((loaded) => {
+        if (active && loaded) {
+          setAuthSession(loaded);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
     const unsubscribe = subscribeAuthSession((next) => {
       setAuthSession(next);
       if (!next) {
@@ -726,7 +744,9 @@ function MainApp() {
     };
   }, [flushTelemetry]);
 
+  const resetTimerRef = useRef<() => void>(() => {});
   const handleSignOut = useCallback(() => {
+    resetTimerRef.current();
     void flushTelemetry().finally(() => {
       void authLogout();
       setProfile(null);
@@ -754,7 +774,12 @@ function MainApp() {
 
   useEffect(() => {
     const monitor = attentionMonitorRef.current;
-    if (!isPopupView && timerRunning && timerPhase === "focus") {
+    if (
+      isAuthenticated &&
+      !isPopupView &&
+      timerRunning &&
+      timerPhase === "focus"
+    ) {
       void monitor.startMonitoring({ useCamera: settings.attentionCheck });
       return () => {
         monitor.stopMonitoring();
@@ -762,11 +787,23 @@ function MainApp() {
     }
     monitor.stopMonitoring();
     return undefined;
-  }, [isPopupView, timerRunning, timerPhase, settings.attentionCheck]);
+  }, [
+    isAuthenticated,
+    isPopupView,
+    timerRunning,
+    timerPhase,
+    settings.attentionCheck,
+  ]);
 
   // Sampler telemetri 5 detik (memakai metrik dari attentionMonitor + konteks tab, tanpa kamera ganda)
   useEffect(() => {
-    if (isPopupView || !timerRunning || timerPhase !== "focus") return;
+    if (
+      !isAuthenticated ||
+      isPopupView ||
+      !timerRunning ||
+      timerPhase !== "focus"
+    )
+      return;
 
     if (!screenAnalyzerRef.current) {
       screenAnalyzerRef.current = new LocalAttentionAnalyzer();
@@ -796,7 +833,10 @@ function MainApp() {
       const cameraActive = metrics.cameraStatus === "active";
       let cameraGazeScore = 0;
       if (cameraActive && metrics.faceDetected) {
-        const yawExcess = Math.max(0, Math.abs(metrics.headPose?.yaw ?? 0) - 18);
+        const yawExcess = Math.max(
+          0,
+          Math.abs(metrics.headPose?.yaw ?? 0) - 18,
+        );
         const pitchExcess = Math.max(
           0,
           Math.abs(metrics.headPose?.pitch ?? 0) - 18,
@@ -866,6 +906,7 @@ function MainApp() {
     const id = window.setInterval(() => void sampleTick(), 5000);
     return () => window.clearInterval(id);
   }, [
+    isAuthenticated,
     isPopupView,
     timerRunning,
     timerPhase,
@@ -904,6 +945,14 @@ function MainApp() {
     );
   }, [tasks, selectedTaskId]);
   activeTaskIdRef.current = activeTask?.id ?? null;
+
+  // Task yang tampil "terpilih" di Home. Tidak ada fallback ke task pertama,
+  // jadi setelah sesi selesai timer kosong sampai user memilih task lagi.
+  const homeSessionTask = useMemo(() => {
+    if (timerMode !== "task") return null;
+    if (timerRunning || timerLocked) return activeTask;
+    return tasks.find((t) => t.id === selectedTaskId && !t.done) ?? null;
+  }, [timerMode, timerRunning, timerLocked, activeTask, tasks, selectedTaskId]);
 
   const currentTaskAtNow = useMemo(() => {
     const y = now.getFullYear();
@@ -1124,50 +1173,58 @@ function MainApp() {
     }
   }, [settingsData]);
 
-  const applyExternalTimerSnapshot = useCallback(
-    (rawSnap: unknown) => {
-      if (!rawSnap || typeof rawSnap !== "object") return;
-      const snap = rawSnap as Partial<TimerSnapshot>;
-      if (snap.senderId && snap.senderId === instanceId.current) return;
+  const selectedTaskIdRef = useRef(selectedTaskId);
+  selectedTaskIdRef.current = selectedTaskId;
+  const customMinutesRef = useRef(customMinutes);
+  customMinutesRef.current = customMinutes;
+  const customBreakMinutesRef = useRef(customBreakMinutes);
+  customBreakMinutesRef.current = customBreakMinutes;
+  const remainingSecondsRef = useRef(remainingSeconds);
+  remainingSecondsRef.current = remainingSeconds;
 
-      const incomingTs =
-        typeof snap.updatedAt === "number" ? snap.updatedAt : Date.now();
-      if (incomingTs < lastAppliedUpdatedAt.current) return;
-      lastAppliedUpdatedAt.current = incomingTs;
+  const applyExternalTimerSnapshot = useCallback((rawSnap: unknown) => {
+    if (!rawSnap || typeof rawSnap !== "object") return;
+    const snap = rawSnap as Partial<TimerSnapshot>;
+    if (snap.senderId && snap.senderId === instanceId.current) return;
 
-      const nextMode = snap.timerMode === "free" ? "free" : "task";
-      const nextPhase = snap.timerPhase === "break" ? "break" : "focus";
-      const nextTaskId =
-        typeof snap.selectedTaskId === "string" && snap.selectedTaskId
-          ? snap.selectedTaskId
-          : selectedTaskId;
-      const nextCustomMin =
-        typeof snap.customMinutes === "number"
-          ? Math.max(1, snap.customMinutes)
-          : customMinutes;
-      const nextBreakMin =
-        typeof snap.customBreakMinutes === "number"
-          ? Math.max(1, snap.customBreakMinutes)
-          : customBreakMinutes;
+    const incomingTs =
+      typeof snap.updatedAt === "number" ? snap.updatedAt : Date.now();
+    // Hanya snapshot yang benar-benar lebih baru. Snapshot lama dengan
+    // timestamp sama (sisa sesi sebelumnya) tidak boleh menimpa state sekarang.
+    if (incomingTs <= lastAppliedUpdatedAt.current) return;
+    lastAppliedUpdatedAt.current = incomingTs;
 
-      const {
-        rem,
-        running,
-        targetEndTime: nextEnd,
-      } = computeRemainingFromSnapshot(snap, remainingSeconds);
+    const nextMode = snap.timerMode === "free" ? "free" : "task";
+    const nextPhase = snap.timerPhase === "break" ? "break" : "focus";
+    const nextTaskId =
+      typeof snap.selectedTaskId === "string"
+        ? snap.selectedTaskId
+        : selectedTaskIdRef.current;
+    const nextCustomMin =
+      typeof snap.customMinutes === "number"
+        ? Math.max(1, snap.customMinutes)
+        : customMinutesRef.current;
+    const nextBreakMin =
+      typeof snap.customBreakMinutes === "number"
+        ? Math.max(1, snap.customBreakMinutes)
+        : customBreakMinutesRef.current;
 
-      setTimerMode(nextMode);
-      setTimerPhase(nextPhase);
-      if (nextTaskId) setSelectedTaskId(nextTaskId);
-      setCustomMinutes(nextCustomMin);
-      setCustomBreakMinutes(nextBreakMin);
-      setRemainingSeconds(rem);
-      setTargetEndTime(nextEnd);
-      setTimerRunning(running);
-      setTimerLocked(Boolean(snap.timerLocked || running));
-    },
-    [selectedTaskId, customMinutes, customBreakMinutes, remainingSeconds],
-  );
+    const {
+      rem,
+      running,
+      targetEndTime: nextEnd,
+    } = computeRemainingFromSnapshot(snap, remainingSecondsRef.current);
+
+    setTimerMode(nextMode);
+    setTimerPhase(nextPhase);
+    setSelectedTaskId(nextTaskId);
+    setCustomMinutes(nextCustomMin);
+    setCustomBreakMinutes(nextBreakMin);
+    setRemainingSeconds(rem);
+    setTargetEndTime(nextEnd);
+    setTimerRunning(running);
+    setTimerLocked(Boolean(snap.timerLocked || running));
+  }, []);
 
   useEffect(() => {
     let bc: BroadcastChannel | null = null;
@@ -1428,6 +1485,8 @@ function MainApp() {
     };
   }, [applyExternalTimerSnapshot]);
 
+  const handleCompleteSessionRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     if (!timerRunning || !targetEndTime) return;
 
@@ -1435,18 +1494,14 @@ function MainApp() {
       const left = Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000));
       setRemainingSeconds(left);
       if (left <= 0) {
-        if (timerPhase === "focus" && !isPopupView) {
-          setSessionSummary(attentionMonitorRef.current.getSessionSummary());
-        }
-        setTimerRunning(false);
-        setTargetEndTime(null);
+        handleCompleteSessionRef.current();
       }
     };
 
     tick();
     const intervalId = window.setInterval(tick, 250);
     return () => window.clearInterval(intervalId);
-  }, [timerRunning, targetEndTime, timerPhase, isPopupView]);
+  }, [timerRunning, targetEndTime]);
 
   const handleSelectTask = useCallback(
     (taskId: string) => {
@@ -1486,6 +1541,7 @@ function MainApp() {
 
   const handleStartTaskSession = useCallback(
     (task: TodoTaskItem) => {
+      if (timerRunning || timerLocked || task.done) return;
       const mins = Math.max(1, Number(task.focusMinutes) || 25);
       const secs = mins * 60;
       const endAt = Date.now() + secs * 1000;
@@ -1498,7 +1554,7 @@ function MainApp() {
       setTimerRunning(true);
       setTimerLocked(true);
       setStatusNote(`Focus started: ${task.title}`);
-      handleNavigate("timer");
+      handleNavigate("home");
 
       broadcastTimerAction({
         timerMode: "task",
@@ -1512,7 +1568,14 @@ function MainApp() {
         targetEndTime: endAt,
       });
     },
-    [customMinutes, customBreakMinutes, broadcastTimerAction, handleNavigate],
+    [
+      timerRunning,
+      timerLocked,
+      customMinutes,
+      customBreakMinutes,
+      broadcastTimerAction,
+      handleNavigate,
+    ],
   );
 
   const handleDashboardStartFocus = useCallback(
@@ -1742,6 +1805,8 @@ function MainApp() {
     broadcastTimerAction,
   ]);
 
+  resetTimerRef.current = handleResetTimer;
+
   const handleCompleteSession = useCallback(() => {
     const taskId = activeTask?.id ?? selectedTaskId;
     const focusMins =
@@ -1750,8 +1815,26 @@ function MainApp() {
         : Math.max(1, Number(customMinutes) || 25);
     const nextSecs = focusMins * 60;
 
-    if (timerPhase === "focus" && !isPopupView) {
-      setSessionSummary(attentionMonitorRef.current.getSessionSummary());
+    if (timerPhase === "focus") {
+      if (!isPopupView) {
+        setSessionSummary(attentionMonitorRef.current.getSessionSummary());
+      }
+      const elapsedSec = Math.max(60, nextSecs - Math.max(0, remainingSeconds));
+      const ts = Date.now();
+      const d = new Date(ts);
+      const pad2 = (n: number) => String(n).padStart(2, "0");
+      const completionSample: AiAnalysisSample = {
+        id: `complete-${ts}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: ts,
+        dateIso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+        dayLabel: d.toLocaleDateString("en-US", { weekday: "short" }),
+        cameraGazeScore: 90,
+        screenRelevance: 90,
+        focusScore: 90,
+        state: "focused",
+        durationSec: elapsedSec,
+      };
+      setAiSamples((prev) => [...prev.slice(-500), completionSample]);
     }
     attentionMonitorRef.current.stopMonitoring();
     attentionMonitorRef.current.resetCounters();
@@ -1762,6 +1845,8 @@ function MainApp() {
     setTimerPhase("focus");
     setRemainingSeconds(nextSecs);
 
+    let nextSelectedTaskId = taskId;
+    let resultSecs = nextSecs;
     if (timerPhase === "break") {
       setStatusNote("Break over. Ready to focus again.");
     } else if (timerMode === "task" && activeTask) {
@@ -1773,6 +1858,11 @@ function MainApp() {
           console.warn("[api] failed to mark completed task:", err);
         });
       }
+      // Task selesai: timer kosong (--:--) sampai user memilih task berikutnya.
+      setSelectedTaskId("");
+      nextSelectedTaskId = "";
+      setRemainingSeconds(0);
+      resultSecs = 0;
       setStatusNote(`Task "${activeTask.title}" completed!`);
     } else {
       setStatusNote("Focus session complete.");
@@ -1782,10 +1872,10 @@ function MainApp() {
     broadcastTimerAction({
       timerMode,
       timerPhase: "focus",
-      selectedTaskId: taskId,
+      selectedTaskId: nextSelectedTaskId,
       customMinutes,
       customBreakMinutes,
-      remainingSeconds: nextSecs,
+      remainingSeconds: resultSecs,
       timerLocked: false,
       timerRunning: false,
       targetEndTime: null,
@@ -1797,10 +1887,12 @@ function MainApp() {
     selectedTaskId,
     customMinutes,
     customBreakMinutes,
+    remainingSeconds,
     isPopupView,
     broadcastTimerAction,
     flushTelemetry,
   ]);
+  handleCompleteSessionRef.current = handleCompleteSession;
 
   // ---------------------------------------------------------------- nudges
   const closeNudgeWindow = useCallback(() => {
@@ -1911,47 +2003,50 @@ function MainApp() {
     });
   };
 
-  const triggerActiveTabFullscreenPause = useCallback(async (): Promise<boolean> => {
-    if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-      return new Promise<boolean>((resolve) => {
-        try {
-          chrome.runtime.sendMessage(
-            {
-              type: "ANCHORPOINT_SHOW_FULLSCREEN_WARNING",
-              title: "AnchorPoint · Focus Drifted",
-              message: "Return to your focus session.",
-              taskTitle:
-                timerModeRef.current === "task" ? activeTask?.title : undefined,
-            },
-            (res?: { shownFullscreen?: boolean }) => {
-              if (chrome.runtime.lastError) {
-                resolve(false);
-                return;
-              }
-              resolve(Boolean(res?.shownFullscreen));
-            },
-          );
-        } catch {
-          resolve(false);
-        }
-      });
-    }
+  const triggerActiveTabFullscreenPause =
+    useCallback(async (): Promise<boolean> => {
+      if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+        return new Promise<boolean>((resolve) => {
+          try {
+            chrome.runtime.sendMessage(
+              {
+                type: "ANCHORPOINT_SHOW_FULLSCREEN_WARNING",
+                title: "AnchorPoint · Focus Drifted",
+                message: "Return to your focus session.",
+                taskTitle:
+                  timerModeRef.current === "task"
+                    ? activeTask?.title
+                    : undefined,
+              },
+              (res?: { shownFullscreen?: boolean }) => {
+                if (chrome.runtime.lastError) {
+                  resolve(false);
+                  return;
+                }
+                resolve(Boolean(res?.shownFullscreen));
+              },
+            );
+          } catch {
+            resolve(false);
+          }
+        });
+      }
 
-    if (attentionMonitorRef.current.canInspectTabs) {
-      window.postMessage(
-        {
-          source: "anchorpoint-app",
-          type: "SHOW_FULLSCREEN_WARNING",
-          title: "AnchorPoint · Focus Drifted",
-          message: "Return to your focus session.",
-        },
-        window.location.origin,
-      );
-      return true;
-    }
+      if (attentionMonitorRef.current.canInspectTabs) {
+        window.postMessage(
+          {
+            source: "anchorpoint-app",
+            type: "SHOW_FULLSCREEN_WARNING",
+            title: "AnchorPoint · Focus Drifted",
+            message: "Return to your focus session.",
+          },
+          window.location.origin,
+        );
+        return true;
+      }
 
-    return false;
-  }, [activeTask?.title]);
+      return false;
+    }, [activeTask?.title]);
 
   nudgeSampleRef.current = (sample: AiAnalysisSample) => {
     if (!timerRunning || timerPhase !== "focus") return;
@@ -2221,13 +2316,7 @@ function MainApp() {
       onOpenAuth: () => setAuthModalOpen(true),
       onSignOut: handleSignOut,
     }),
-    [
-      isAuthenticated,
-      profile,
-      authSession,
-      cloudSyncing,
-      handleSignOut,
-    ],
+    [isAuthenticated, profile, authSession, cloudSyncing, handleSignOut],
   );
 
   const dashboardData: DashboardData = useMemo(() => {
@@ -2364,6 +2453,39 @@ function MainApp() {
     }
   }, []);
 
+  // Extension popup: logged out -> jump straight to the full-tab login page.
+  useEffect(() => {
+    if (
+      authReady &&
+      !isAuthenticated &&
+      isPopupView &&
+      typeof chrome !== "undefined" &&
+      typeof chrome.tabs?.create === "function"
+    ) {
+      openFullTabView("home");
+    }
+  }, [authReady, isAuthenticated, isPopupView]);
+
+  // Login gate: nothing else renders without a session.
+  if (!isAuthenticated) {
+    if (!authReady) return <div className="min-h-screen bg-bg" />;
+    if (isPopupView) {
+      return (
+        <div className="grid w-[340px] gap-3 bg-bg p-5 text-center text-xs text-zinc-100">
+          <p>Log in to use AnchorPoint.</p>
+          <button
+            type="button"
+            onClick={() => openFullTabView("home")}
+            className="cursor-pointer rounded-md bg-black py-2 font-semibold"
+          >
+            Open login page
+          </button>
+        </div>
+      );
+    }
+    return <LoginPage onAuthenticated={() => void syncFromBackend()} />;
+  }
+
   if (isPopupView) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#050a0b] p-2">
@@ -2422,6 +2544,11 @@ function MainApp() {
         user={activeUser}
         tasks={tasks}
         todayIso={getLocalTodayIso()}
+        activeRunningTaskId={
+          (timerRunning || timerLocked) && timerMode === "task"
+            ? (activeTask?.id ?? null)
+            : null
+        }
         activeNav={activeNav}
         menuOpen={menuOpen}
         onMenuToggle={setMenuOpen}
@@ -2462,9 +2589,7 @@ function MainApp() {
           onToggleAudioMute: () => {
             const muted = attentionMonitor.toggleAudioMute();
             showNotification(
-              muted
-                ? "Notification sound muted"
-                : "Notification sound enabled",
+              muted ? "Notification sound muted" : "Notification sound enabled",
               "info",
             );
           },
@@ -2597,13 +2722,36 @@ function MainApp() {
         menuOpen={menuOpen}
         timerRunning={timerRunning}
         timerLocked={timerLocked}
+        timerPhase={timerPhase}
+        breakMinutes={settingsData.breakLength}
         timerRemainingSeconds={remainingSeconds}
-        activeSessionTask={timerMode === "task" ? activeTask : null}
+        activeSessionTask={homeSessionTask}
+        aiMonitor={{
+          attentionState: attentionMonitor.attentionState,
+          cameraStatus: attentionMonitor.cameraStatus,
+          distractionCount: attentionMonitor.distractionCount,
+          lastDistractionReason: attentionMonitor.lastDistractionReason,
+          audioMuted: attentionMonitor.audioMuted,
+          canInspectTabs: attentionMonitor.canInspectTabs,
+          error: attentionMonitor.error,
+          attachPreviewVideo: attentionMonitor.attachPreviewVideo,
+          onToggleAudioMute: () => {
+            const muted = attentionMonitor.toggleAudioMute();
+            showNotification(
+              muted ? "Notification sound muted" : "Notification sound enabled",
+              "info",
+            );
+          },
+        }}
         onMenuToggle={setMenuOpen}
         onNavigate={handleNavigate}
         onSignOut={handleSignOut}
         onStartFocus={handleDashboardStartFocus}
+        onToggleRunning={handleToggleRunning}
         onResetTimer={handleResetTimer}
+        onTakeBreak={handleTakeBreak}
+        onCompleteSession={handleCompleteSession}
+        onSelectTask={handleSelectTask}
         onOpenTodo={(filter) => {
           setTodoFilter(filter);
           handleNavigate("todo");
@@ -2614,8 +2762,6 @@ function MainApp() {
             tasks.find((t) => !t.done);
           if (candidate) {
             handleStartTaskSession(candidate);
-          } else {
-            handleNavigate("timer");
           }
         }}
       />
@@ -2636,6 +2782,117 @@ function MainApp() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={() => void syncFromBackend()}
       />
+      <GlassModal
+        open={Boolean(sessionSummary)}
+        onClose={() => setSessionSummary(null)}
+        labelledBy="global-session-summary-title"
+        maxWidthClass="max-w-md"
+      >
+        {sessionSummary && (
+          <div>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="global-session-summary-title"
+                  className="text-[0.875rem] font-semibold text-zinc-100"
+                >
+                  Focus Session Summary
+                </h2>
+                <p className="mt-0.5 text-[0.5625rem] text-muted">
+                  Attention overview from your focus session.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSessionSummary(null)}
+                aria-label="Close summary"
+                className={`${ROUND_BTN} size-6 text-[0.625rem] text-zinc-300`}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Duration
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-zinc-100 tabular-nums">
+                  {Math.floor(sessionSummary.sessionDurationMs / 60000)}m{" "}
+                  {Math.floor(
+                    (sessionSummary.sessionDurationMs % 60000) / 1000,
+                  )}
+                  s
+                </strong>
+              </div>
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Efficiency
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-accent tabular-nums">
+                  {sessionSummary.focusEfficiency}%
+                </strong>
+              </div>
+              <div className="rounded-xl border border-white/8 bg-black/35 p-2.5 text-center">
+                <small className="block text-[0.5312rem] text-muted">
+                  Distractions
+                </small>
+                <strong className="mt-0.5 block text-[0.875rem] font-semibold text-amber-300 tabular-nums">
+                  {sessionSummary.distractionCount}×
+                </strong>
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-white/8 bg-black/30 p-3">
+              <div className="flex items-center justify-between text-[0.5625rem]">
+                <span className="font-semibold text-zinc-200">
+                  Distraction Breakdown
+                </span>
+                <span className="text-muted">
+                  {sessionSummary.hasCamera
+                    ? "Camera + Tab Detection"
+                    : "Tab Detection Fallback"}
+                </span>
+              </div>
+
+              {sessionSummary.distractionCount === 0 ? (
+                <p className="mt-2 text-[0.5625rem] text-accent">
+                  No distractions recorded during this session. Great work!
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-1.5 text-[0.5625rem]">
+                  {(
+                    Object.entries(sessionSummary.breakdown) as [
+                      DistractionReason,
+                      number,
+                    ][]
+                  ).map(([reason, count]) => (
+                    <li
+                      key={reason}
+                      className="flex items-center justify-between rounded-lg border border-white/6 bg-white/[0.03] px-2.5 py-1"
+                    >
+                      <span className="text-zinc-200">
+                        {DISTRACTION_REASON_LABELS[reason] ?? reason}
+                      </span>
+                      <span className="font-semibold text-amber-300">
+                        {count}×
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSessionSummary(null)}
+              className={`mt-3 w-full cursor-pointer rounded-xl border border-accent/55 bg-accent/20 py-2 text-[0.625rem] font-semibold text-accent hover:bg-accent/30 ${SMOOTH_TRANSITION}`}
+            >
+              Close Summary
+            </button>
+          </div>
+        )}
+      </GlassModal>
     </AuthBarProvider>
   );
 }
